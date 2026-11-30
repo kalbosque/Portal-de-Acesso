@@ -70,6 +70,8 @@ def serve_whatsapp_media(filename: str, request: Request):
 
 _whatsapp_columns_ready = False
 _connected_map_cache = {"expires_at": 0.0, "value": {}}
+_contacts_cache: dict[str, tuple[float, list]] = {}
+_CONTACTS_CACHE_TTL = 180  # 3 minutos de cache para evitar sobrecarga na Evolution API
 _group_name_cache = {}
 _GROUP_NAME_CACHE_TTL = 600
 DISPLAY_TIMEZONE = ZoneInfo("America/Porto_Velho")
@@ -2698,12 +2700,23 @@ def get_whatsapp_contacts(request: Request, instance: Optional[str] = None):
     base_url, wa_token, resolved = get_evolution_api_endpoints(instance)
     if not base_url:
         return _get_local_whatsapp_contacts(instance)
+
+    # Cache em memória para evitar chamadas lentas repetidas à Evolution API
+    cache_key = f"{resolved or ''}:{instance or ''}"
+    now = time.time()
+    cached = _contacts_cache.get(cache_key)
+    force_refresh = request.query_params.get("refresh") == "1"
+    if cached and not force_refresh:
+        cached_time, cached_data = cached
+        if now - cached_time < _CONTACTS_CACHE_TTL:
+            return cached_data
+
     try:
         response = requests.post(
             f"{base_url}/chat/findContacts/{resolved}",
             headers={"apikey": wa_token or "", "Content-Type": "application/json"},
             json={"where": {}, "take": 1000, "skip": 0, "orderBy": {}},
-            timeout=20,
+            timeout=10,
         )
         if not response.ok:
             return _get_local_whatsapp_contacts(instance or resolved)
@@ -2761,6 +2774,7 @@ def get_whatsapp_contacts(request: Request, instance: Optional[str] = None):
                     "local": True,
                     "is_local": True,
                 })
+        _contacts_cache[cache_key] = (now, synced)
         return synced
     except HTTPException:
         raise
@@ -2861,6 +2875,7 @@ def create_local_contact(payload: dict = Body(...), request: Request = None):
         session.add(contact)
         session.commit()
         session.refresh(contact)
+        _contacts_cache.clear()
         return {"success": True, "id": contact.id}
 
 
@@ -3087,6 +3102,7 @@ def _unwrap_whatsapp_message(message_obj: dict) -> dict:
         "viewOnceMessageV2",
         "viewOnceMessageV2Extension",
         "documentWithCaptionMessage",
+        "editedMessage",
     )
     for _ in range(4):
         proxima = None
@@ -3105,7 +3121,7 @@ def _extract_whatsapp_text(message_obj: dict) -> str:
     """Lê textos de formatos alternativos sem transformar a mensagem em marcador."""
     if not isinstance(message_obj, dict):
         return ""
-    direct_keys = ("text", "body", "content", "conversation")
+    direct_keys = ("text", "body", "content", "conversation", "contentText")
     for key in direct_keys:
         value = message_obj.get(key)
         if isinstance(value, str) and value.strip():
@@ -3118,6 +3134,7 @@ def _extract_whatsapp_text(message_obj: dict) -> str:
         ("listResponseMessage", "title"),
         ("templateButtonReplyMessage", "selectedDisplayText"),
         ("pollUpdateMessage", "name"),
+        ("buttonsMessage", "contentText"),
     )
     for parent, child in nested_keys:
         node = message_obj.get(parent)
@@ -3130,6 +3147,20 @@ def _extract_whatsapp_text(message_obj: dict) -> str:
             value = node.get(child)
             if isinstance(value, str) and value.strip():
                 return value.strip()
+
+    # Formatos especiais de mensagens interativas ou templates
+    if isinstance(message_obj.get("interactiveMessage"), dict):
+        interactive = message_obj["interactiveMessage"]
+        body = interactive.get("body")
+        if isinstance(body, dict) and isinstance(body.get("text"), str) and body["text"].strip():
+            return body["text"].strip()
+    if isinstance(message_obj.get("templateMessage"), dict):
+        tmpl = message_obj["templateMessage"]
+        hydrated = tmpl.get("hydratedTemplate")
+        if isinstance(hydrated, dict) and isinstance(hydrated.get("hydratedContentText"), str) and hydrated["hydratedContentText"].strip():
+            return hydrated["hydratedContentText"].strip()
+
+    return ""
 def _handle_agendamento_bot_interaction(
     phone_number: str,
     customer_name: str,
@@ -3923,15 +3954,16 @@ async def _process_whatsapp_webhook_payload(
             _vcard = _contact.get("vcard", "")
             _phone = ""
             for _line in _vcard.splitlines():
-                if _line.upper().startswith("TEL"):
-                    _waid = _re.search(r'waid=(\d+)', _line)
+                if _re.match(r'^(?:[^:]*\.)?TEL(?:[;:]|$)', _line.strip(), _re.IGNORECASE):
+                    _waid = _re.search(r'waid=(\d+)', _line, _re.IGNORECASE)
                     if _waid:
                         _phone = _waid.group(1)
                     else:
                         _parts = _line.split(":")
                         if len(_parts) > 1:
                             _phone = _re.sub(r'\D', '', _parts[-1])
-                    break
+                    if _phone:
+                        break
             _contact_payload = json.dumps(
                 {"name": _display_name, "phone": _phone, "vcard": _vcard},
                 ensure_ascii=False
@@ -3941,16 +3973,65 @@ async def _process_whatsapp_webhook_payload(
             # Reações não criam chamado
             print(f"[Webhook] Reação ignorada de {phone_number}")
             continue
+        elif "secretEncryptedMessage" in message_obj:
+            # Pacote de controle criptografado do WhatsApp (edição de mensagem ou troca de chaves).
+            # Não contém texto legível e não deve gerar mensagem fantasma no chat.
+            print(f"[Webhook] Pacote secretEncryptedMessage ignorado de {phone_number}")
+            continue
+        elif "senderKeyDistributionMessage" in message_obj:
+            # Distribuição interna de chaves de grupo/dispositivo do WhatsApp
+            print(f"[Webhook] Pacote senderKeyDistributionMessage ignorado de {phone_number}")
+            continue
+        elif "placeholderMessage" in message_obj:
+            # Placeholder interno aguardando entrega ou decriptação
+            print(f"[Webhook] Pacote placeholderMessage ignorado de {phone_number}")
+            continue
+        elif "protocolMessage" in message_obj:
+            proto = message_obj.get("protocolMessage") or {}
+            # Se for edição com texto decriptado pela Evolution/Baileys
+            edited_node = proto.get("editedMessage")
+            target_key = proto.get("key") or {}
+            target_msg_id = target_key.get("id")
+            if edited_node and target_msg_id:
+                unwrapped_edited = _unwrap_whatsapp_message(edited_node)
+                new_text = _extract_whatsapp_text(unwrapped_edited)
+                if new_text:
+                    with Session(engine) as session:
+                        target = session.exec(
+                            select(ChamadoInteracao).where(
+                                ChamadoInteracao.whatsapp_message_id == target_msg_id
+                            )
+                        ).first()
+                        if target:
+                            target.mensagem = new_text
+                            session.add(target)
+                            session.commit()
+                            print(f"[Webhook] Mensagem #{target.id} atualizada por edição para: '{new_text}'")
+                            background_tasks.add_task(
+                                manager.broadcast,
+                                {
+                                    "event": "message_edited",
+                                    "chamado_id": target.chamado_id,
+                                    "message_id": target.id,
+                                    "new_text": new_text,
+                                }
+                            )
+                    continue
+            print(f"[Webhook] Pacote protocolMessage ignorado de {phone_number}")
+            continue
         else:
-            # Tipo desconhecido — loga para diagnóstico mas cria registro
-            print(f"[Webhook] Tipo de mensagem desconhecido: {list(message_obj.keys())}")
-            msg_text = _extract_whatsapp_text(message_obj) or "[Mensagem recebida]"
+            # Tipo alternativo ou desconhecido — tenta extrair texto
+            msg_text = _extract_whatsapp_text(message_obj)
+            if not msg_text or not msg_text.strip():
+                print(f"[Webhook] Pacote ignorado sem texto legível: {list(message_obj.keys())}")
+                continue
 
         if not customer_name:
             customer_name = phone_number
 
-        if not msg_text:
-            msg_text = "[Mensagem recebida]"
+        if not msg_text or not msg_text.strip():
+            print(f"[Webhook] Mensagem vazia ignorada de {phone_number}")
+            continue
 
         print(f"[Webhook] Processando: {customer_name} ({phone_number}) -> '{msg_text}'")
 

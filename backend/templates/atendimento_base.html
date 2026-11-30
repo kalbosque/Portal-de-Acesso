@@ -100,10 +100,14 @@
     </div>
     <script>
         (() => {
-            const startedAt = performance.now();
             const hide = () => document.getElementById('tauri-loading-screen')?.classList.add('is-ready');
-            window.addEventListener('load', () => setTimeout(hide, Math.max(250, 700 - (performance.now() - startedAt))), { once: true });
-            setTimeout(hide, 10000);
+            if (document.readyState === 'complete' || document.readyState === 'interactive') {
+                hide();
+            } else {
+                document.addEventListener('DOMContentLoaded', hide, { once: true });
+                window.addEventListener('load', hide, { once: true });
+            }
+            setTimeout(hide, 4000);
         })();
     </script>
     {% endif %}

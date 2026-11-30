@@ -12,7 +12,16 @@
     "GUIA_SUPORTE_URL": "uploads/guia_suporte_usuario.pdf",
     "WHATSAPP_WEBHOOK_URL": "http://evolution-api:8080",
     "WHATSAPP_WEBHOOK_TOKEN": "printdash_evo_key_2024",
-    "WHATSAPP_INSTANCES": [],
+    "WHATSAPP_INSTANCES": [
+        {
+            "instanceName": "atual-contabilidade",
+            "label": "atual-contabilidade"
+        },
+        {
+            "instanceName": "portaldoacessos",
+            "label": "portaldoacessos"
+        }
+    ],
     "WHATSAPP_SHOW_GROUPS": true,
     "WHATSAPP_AUTO_CREATE_TICKETS": false,
     "WHATSAPP_CHAT_BACKGROUND_IMAGE": "",
@@ -64,5 +73,6 @@
             ]
         }
     },
-    "APP_ATENDIMENTO_LOGIN_LOGO_URL": "uploads/atendimento-login-logo.jpg?v=1795111356"
+    "APP_ATENDIMENTO_LOGIN_LOGO_URL": "uploads/atendimento-login-logo.jpg?v=1795111356",
+    "WHATSAPP_DEFAULT_INSTANCE": "atual-contabilidade"
 }
