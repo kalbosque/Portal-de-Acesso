@@ -129,76 +129,201 @@
     .wa-document-name { display: block; max-width: 100%; overflow: hidden; color: #18212a; font-size: .82rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
     .wa-document-meta { display: block; margin-top: .18rem; color: #64748b; font-size: .68rem; }
     .media-album {
+        position: relative;
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(2, 1fr);
         gap: 3px;
-        width: min(100%, 360px);
+        width: min(100%, 430px);
+        min-height: 140px;
         overflow: hidden;
-        border-radius: 0.8rem;
-        margin-bottom: 0.25rem;
+        border-radius: 14px;
+        margin-bottom: 0.35rem;
         background: #202c33;
         padding: 3px;
+        box-shadow: 0 1px 1px rgba(0,0,0,0.2);
     }
+    .media-album[data-album-side="sent"] { align-self: flex-end; background: #005c4b; }
+    .media-album[data-album-side="received"] { align-self: flex-start; background: #202c33; }
+    .media-album[data-count="2"] { grid-template-columns: repeat(2, 1fr); width: min(100%, 430px); }
+    .media-album[data-count="3"] { grid-template-columns: repeat(2, 1fr); width: min(100%, 430px); }
+    .media-album[data-count="3"] > .message-row:first-of-type { grid-column: 1 / -1; }
     .media-album-header {
         grid-column: 1 / -1;
         min-width: 0;
-        padding: 0.4rem 0.45rem 0.3rem;
+        padding: 0.35rem 0.5rem 0.2rem;
         font-size: 11px;
-        font-weight: 900;
+        font-weight: 800;
         line-height: 1.2;
         overflow-wrap: anywhere;
     }
-    .media-album-header[data-album-side="received"] { color: #94a3b8; text-align: left; }
+    .media-album-header[data-album-side="received"] { color: #53bdeb; text-align: left; }
     .media-album-header[data-album-side="sent"] { color: #6ee7b7; text-align: right; }
-    .media-album[data-album-side="sent"] { align-self: flex-end; }
-    .media-album[data-album-side="received"] { align-self: flex-start; }
-    .media-album > .message-row { position: relative; display: block; width: auto; height: 170px; min-width: 0; margin: 0; overflow: hidden; }
+    .media-album > .message-row {
+        position: relative;
+        display: block;
+        width: 100%;
+        height: auto;
+        min-height: 0;
+        aspect-ratio: auto;
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        border-radius: 6px;
+    }
     .media-album > .message-row:not(.media-album-overflow) { display: block !important; visibility: visible !important; }
-    .media-album > .message-row > .bubble { display: block; width: 100%; max-width: none; height: 100%; padding: 0; overflow: hidden; border-radius: 0.4rem; background: transparent; box-shadow: none; }
+    .media-album > .message-row > .bubble { display: block; width: 100%; max-width: none; height: 100%; min-height: 100%; padding: 0; overflow: hidden; border-radius: inherit; background: transparent; box-shadow: none; }
     .media-album > .message-row > .bubble::before { display: none; }
-    .media-album .message-sender-label,
-    .media-album .media-type-label,
-    .media-album .bubble-meta,
-    .media-album .reply-action { display: none; }
+    .media-album > .message-row .message-sender-label,
+    .media-album > .message-row .media-type-label,
+    .media-album > .message-row .bubble-meta,
+    .media-album > .message-row .reply-action { display: none !important; }
     .media-album .message-content,
-    .media-album .media-image-trigger { display: block; width: 100%; height: 100%; max-width: none; }
-    .media-album .media-image-trigger { position: relative; overflow: hidden; cursor: zoom-in; }
-    .media-album .media-image-trigger img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; background: #0b141a; }
-    .media-album > .media-album-footer { grid-column: 1 / -1; display: flex; justify-content: flex-end; padding: 0.15rem 0.4rem 0.3rem; }
-    .media-album > .media-album-footer .bubble-meta { display: flex; }
-    .media-album .message-actions { opacity: 0; transition: opacity .15s ease; }
+    .media-album .media-image-trigger { display: block; width: 100%; height: auto; min-height: 0; max-width: none; }
+    .media-album .media-image-trigger { position: relative; overflow: hidden; cursor: zoom-in; border-radius: inherit; }
+    .media-album .media-image-trigger img { display: block; width: 100%; height: auto; min-height: 0; max-width: none; max-height: none; object-fit: contain; background: #0b141a; border-radius: inherit; }
+    .bubble .media-image-trigger img { min-height: 60px; }
+    .media-album > .media-album-footer {
+        position: static;
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.25rem 0.5rem 0.35rem;
+        min-height: 24px;
+        background: rgba(0, 0, 0, 0.28);
+        border-radius: 0 0 11px 11px;
+    }
+    .media-album > .media-album-footer .reply-action {
+        display: inline-flex !important;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 700;
+        color: #94a3b8;
+        cursor: pointer;
+        background: none;
+        border: none;
+        padding: 2px 6px;
+        border-radius: 4px;
+        transition: color 0.15s, background 0.15s;
+    }
+    .media-album > .media-album-footer .reply-action:hover {
+        color: #6ee7b7;
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .media-album > .media-album-footer .message-reaction {
+        position: static !important;
+        display: inline-flex !important;
+        margin: 0 !important;
+        transform: none !important;
+    }
+    .media-album > .media-album-footer .message-reaction:hover {
+        transform: none !important;
+    }
+    .media-album > .media-album-footer .message-reaction + * { margin-left: 0; }
+    .media-album > .media-album-footer .album-download-btn {
+        display: inline-flex !important;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #94a3b8;
+        cursor: pointer;
+        background: none;
+        border: none;
+        padding: 2px 6px;
+        border-radius: 4px;
+        transition: color 0.15s, background 0.15s;
+    }
+    .media-album > .media-album-footer .album-download-btn:hover {
+        color: #6ee7b7;
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .media-album > .media-album-footer .bubble-meta { display: flex !important; margin-left: auto; }
+    .media-album .message-actions { opacity: 1; transition: opacity .15s ease; z-index: 30; }
     .media-album > .message-row:hover .message-actions,
     .media-album > .message-row:focus-within .message-actions { opacity: 1; }
     .media-album-overflow { display: none !important; }
-    .media-album-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.52); color: white; font-size: 2rem; font-weight: 800; pointer-events: none; }
+    .media-album-more {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.52);
+        color: #ffffff;
+        font-size: 2.3rem;
+        font-weight: 700;
+        cursor: pointer;
+        user-select: none;
+        z-index: 5;
+        backdrop-filter: blur(1.5px);
+        -webkit-backdrop-filter: blur(1.5px);
+        transition: background 0.15s ease;
+        border-radius: inherit;
+    }
+    .media-album-more:hover {
+        background: rgba(0, 0, 0, 0.65);
+    }
+
+    /* Mensagens com imagem aparecem como miniaturas; o clique continua abrindo a imagem completa. */
+    .bubble.has-image .media-image-trigger {
+        width: min(220px, 100%);
+        max-width: 220px;
+    }
+    .bubble.has-image .media-image-trigger img {
+        width: 220px;
+        max-width: 100%;
+        max-height: 150px;
+        object-fit: contain;
+    }
+    .media-album,
+    .media-album[data-count="2"],
+    .media-album[data-count="3"] {
+        width: min(100%, 360px);
+    }
+    .media-album .bubble.has-image .media-image-trigger {
+        width: 100%;
+        max-width: none;
+    }
+    .media-album .bubble.has-image .media-image-trigger img {
+        width: 100%;
+        max-height: 120px;
+    }
     @media (max-width: 640px) {
-        .media-album { width: min(100%, 340px); }
-        .media-album > .message-row { height: 150px; }
+        .media-album { width: min(100%, 300px); }
     }
     .col-sidebar > .p-4 { position: relative; }
+    .queue-menu-wrap { position: relative; flex-shrink: 0; }
+    .queue-menu-btn.is-open { background: rgba(16,185,129,0.2) !important; color: #6ee7b7 !important; box-shadow: inset 0 0 0 1px rgba(52,211,153,0.35); }
     .queue-menu {
-        display: none; position: absolute; top: 10.6rem; left: 1rem; right: 1rem; z-index: 120;
-        max-height: min(28rem, calc(100vh - 11rem)); overflow-y: auto;
+        display: none; position: absolute; top: calc(100% + 6px); left: 0; width: 224px; z-index: 120;
+        max-height: min(24rem, calc(100vh - 10rem)); overflow-y: auto;
+        border-radius: 12px !important;
+        background: rgba(15, 23, 42, 0.96) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55) !important;
+        padding: 4px !important;
+        transform-origin: top left;
         opacity: 0; transform: scale(.97) translateY(-4px);
-        transition: opacity .2s ease, transform .2s ease;
-        backdrop-filter: blur(20px) saturate(1.6);
-        -webkit-backdrop-filter: blur(20px) saturate(1.6);
+        transition: opacity .15s ease, transform .15s ease;
+        backdrop-filter: blur(20px) saturate(1.5);
+        -webkit-backdrop-filter: blur(20px) saturate(1.5);
     }
     .queue-inline-logo { display: none !important; }
     .profile-identity-old { display: none !important; }
     .col-sidebar .p-4 > .flex.items-center.justify-between > .flex.min-w-0.items-center.gap-2 > img:first-child,
     .col-sidebar .p-4 > .flex.items-center.justify-between > .flex.min-w-0.items-center.gap-2 > span:first-child { display: none !important; }
     .queue-menu.is-open { display: block; opacity: 1; transform: scale(1) translateY(0); }
-    .qm-divider { height: 1px; margin: 4px 10px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.08), transparent); }
+    .qm-divider { height: 1px; margin: 3px 8px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.08), transparent); }
     .qm-item {
-        display: flex; align-items: center; gap: 10px; width: 100%;
-        border-radius: 8px; padding: 9px 12px; border: none; background: none; cursor: pointer;
-        font-size: 12px; font-weight: 600; letter-spacing: .02em;
-        color: rgba(203,213,225,1); text-align: left;
+        display: flex; align-items: center; gap: 8px; width: 100%;
+        border-radius: 8px; padding: 6px 10px; border: none; background: none; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; letter-spacing: .01em;
+        color: rgba(203,213,225,1); text-align: left; white-space: nowrap;
         transition: background .15s, color .15s;
     }
-    .qm-item:hover { background: rgba(255,255,255,.07); color: #fff; }
-    .qm-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: .7; }
+    .qm-item:hover { background: rgba(255,255,255,.08); color: #fff; }
+    .qm-item svg { width: 14px; height: 14px; flex-shrink: 0; opacity: .75; }
     .qm-item:hover svg { opacity: 1; }
     .qm-item.qm-exit { color: #fda4af; }
     .qm-item.qm-exit:hover { background: rgba(244,63,94,.12); color: #fecdd3; }
@@ -412,13 +537,15 @@
     /* Indicador de Encaminhada */
     .forwarded-label { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 10px; color: #94a3b8; font-style: italic; opacity: 0.9; }
     /* Contact card bubble */
-    .contact-card-bubble { display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25); min-width: 210px; max-width: 280px; }
+    .contact-card-bubble { display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25); min-width: 240px; max-width: 320px; }
     .contact-card-header { display: flex; align-items: center; gap: 12px; padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
     .contact-card-avatar { width: 42px; height: 42px; border-radius: 50%; background: rgba(16,185,129,0.25); border: 1.5px solid rgba(16,185,129,0.4); display: flex; align-items: center; justify-content: center; color: #6ee7b7; font-weight: 900; font-size: 14px; flex-shrink: 0; }
     .contact-card-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .contact-card-name { font-size: 13px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .contact-card-phone { font-size: 11px; color: #94a3b8; font-family: monospace; }
-    .contact-card-action { width: 100%; padding: 8px 0; font-size: 12px; font-weight: 700; color: #34d399; background: transparent; border: none; cursor: pointer; transition: background 0.15s; letter-spacing: 0.02em; }
+    .contact-card-actions { display: flex; align-items: stretch; width: 100%; }
+    .contact-card-action { flex: 1; padding: 9px 10px; font-size: 12px; font-weight: 700; color: #34d399; background: transparent; border: none; cursor: pointer; transition: background 0.15s; letter-spacing: 0.02em; text-align: center; white-space: nowrap; }
+    .contact-card-action + .contact-card-action { border-left: 1px solid rgba(255,255,255,0.08); }
     .contact-card-action:hover { background: rgba(255,255,255,0.06); }
 
     /* Emojis devem permanecer estÃ¡ticos; somente GIFs usam movimento. */
@@ -707,54 +834,55 @@
             <div class="flex items-center justify-between">
                 <div class="flex min-w-0 items-center gap-2">
                     {% if config.APP_LOGO_URL %}<img src="/{{ config.APP_LOGO_URL }}" alt="Logo" class="h-8 w-8 shrink-0 rounded-full border border-emerald-400/30 bg-slate-950 object-cover shadow-lg">{% else %}<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/10 text-sm text-emerald-300">💬</span>{% endif %}
-                    <button type="button" onclick="toggleQueueMenu()" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-slate-300 hover:bg-emerald-500/15 hover:text-white" title="Menu de atendimentos" aria-label="Menu de atendimentos">☰</button>
+                    <div class="queue-menu-wrap">
+                        <button type="button" id="queue-menu-btn" onclick="toggleQueueMenu()" class="queue-menu-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-slate-300 hover:bg-emerald-500/15 hover:text-white transition-colors" title="Menu de atendimentos" aria-label="Menu de atendimentos" aria-expanded="false">☰</button>
+                        <div id="queue-menu" class="queue-menu">
+                            <!-- Admin -->
+                            {% if can_edit_identity %}
+                            <button type="button" onclick="window.location.href='/central-atendimento/configuracoes?desktop=1'" class="qm-item">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                                Configurações
+                            </button>
+                            {% endif %}
+                            {% if can_manage_company %}
+                            <button type="button" onclick="window.location.href='/central-atendimento/empresas'" class="qm-item">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                                Empresas e Usuários
+                            </button>
+                            {% endif %}
+
+                            {% if can_edit_identity or can_manage_company %}<div class="qm-divider"></div>{% endif %}
+
+                            <!-- Contatos -->
+                            <button type="button" onclick="window.location.href='/central-atendimento/contatos?desktop=1'" class="qm-item">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                                Lista de Contatos
+                            </button>
+                            {% if agenda_enabled|default(false) or can_manage_agenda|default(false) %}<button type="button" onclick="window.location.href='/central-atendimento/agendamentos?desktop=1'" class="qm-item">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h3"/></svg>
+                                Agendamentos
+                            </button>{% endif %}
+
+                            <div class="qm-divider"></div>
+
+                            <button type="button" onclick="toggleDesktopDetails()" class="qm-item">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
+                                Histórico
+                            </button>
+
+                            <!-- Exit -->
+                            <button type="button" onclick="sairDaCentral(event)" class="qm-item qm-exit">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                                Sair
+                            </button>
+                        </div>
+                    </div>
                     <h3 class="text-sm font-black text-white uppercase tracking-wider italic">Mensagens</h3>
                 </div>
                 <div class="flex items-center gap-2">
                     <span class="px-2 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full text-[8px] font-black tracking-widest uppercase">WhatsApp</span>
                     {% if is_admin or can_edit_identity %}<button type="button" onclick="openTauriStatusModal()" class="rounded-lg border border-amber-400/20 bg-amber-400/10 px-2 py-1 text-[8px] font-black uppercase tracking-widest text-amber-300 hover:bg-amber-400/20" title="Publicar Status">Status</button>{% endif %}
                 </div>
-            </div>
-
-            <div id="queue-menu" class="queue-menu rounded-2xl border border-white/10 bg-slate-900/90 shadow-2xl shadow-black/30 p-1.5">
-                <!-- Admin -->
-                {% if can_edit_identity %}
-                <button type="button" onclick="window.location.href='/central-atendimento/configuracoes?desktop=1'" class="qm-item">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                    Configurações
-                </button>
-                {% endif %}
-                {% if can_manage_company %}
-                <button type="button" onclick="window.location.href='/central-atendimento/empresas'" class="qm-item">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                    Empresas e Usuários
-                </button>
-                {% endif %}
-
-                {% if can_edit_identity or can_manage_company %}<div class="qm-divider"></div>{% endif %}
-
-                <!-- Contatos -->
-                <button type="button" onclick="window.location.href='/central-atendimento/contatos?desktop=1'" class="qm-item">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                    Lista de Contatos
-                </button>
-                {% if agenda_enabled|default(false) or can_manage_agenda|default(false) %}<button type="button" onclick="window.location.href='/central-atendimento/agendamentos?desktop=1'" class="qm-item">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h3"/></svg>
-                    Agendamentos
-                </button>{% endif %}
-
-                <div class="qm-divider"></div>
-
-                <button type="button" onclick="toggleDesktopDetails()" class="qm-item">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
-                    Histórico
-                </button>
-
-                <!-- Exit -->
-                <button type="button" onclick="sairDaCentral(event)" class="qm-item qm-exit">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                    Sair
-                </button>
             </div>
             
             <div class="relative w-full">
@@ -1123,6 +1251,7 @@
 </div>
 
 <div id="image-preview-modal" class="fixed inset-0 z-[130] items-center justify-center bg-slate-950/95 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Visualização da imagem">
+    <button type="button" id="image-preview-download" onclick="downloadCurrentImage(event)" class="absolute right-16 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 transition-all" title="Baixar foto" aria-label="Baixar foto"><svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg></button>
     <button type="button" id="image-preview-close" class="absolute right-5 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-2xl text-white hover:bg-white/20" aria-label="Fechar visualização">×</button>
     <button type="button" id="image-preview-prev" class="absolute left-4 top-1/2 z-10 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-3xl text-white hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-30" aria-label="Imagem anterior">‹</button>
     <img id="image-preview-content" src="" alt="Imagem ampliada" class="rounded-xl shadow-2xl">
@@ -1418,6 +1547,97 @@
         imagePreviewItems = [];
         imagePreviewIndex = -1;
         document.body.classList.remove('overflow-hidden');
+    }
+
+    async function downloadMediaUrl(url, filename = 'foto.jpg', showToast = true, allowPicker = true) {
+        if (!url) return;
+        try {
+            if (showToast) mostrarToast('Baixando mídia...');
+            const cleanUrl = url.split('?')[0];
+            const safeName = filename || cleanUrl.split('/').pop() || 'foto.jpg';
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Status ' + res.status);
+            const blob = await res.blob();
+
+            // 1. Tentar abrir a janela nativa do Windows "Salvar como..."
+            if (allowPicker && typeof window.showSaveFilePicker === 'function') {
+                try {
+                    const ext = safeName.split('.').pop().toLowerCase() || 'jpg';
+                    const handle = await window.showSaveFilePicker({
+                        suggestedName: safeName,
+                        types: [{
+                            description: 'Arquivo de Mídia',
+                            accept: { [blob.type || 'application/octet-stream']: ['.' + ext] }
+                        }]
+                    });
+                    const writable = await handle.createWritable();
+                    await writable.write(blob);
+                    await writable.close();
+                    if (showToast) mostrarToast('Arquivo salvo com sucesso!');
+                    return;
+                } catch (pickerErr) {
+                    if (pickerErr.name === 'AbortError') {
+                        // O usuário cancelou a janela de salvar
+                        return;
+                    }
+                    console.warn('showSaveFilePicker indisponível ou recusado:', pickerErr);
+                }
+            }
+
+            // 2. Fallback: download automático direto para a pasta Downloads do Windows
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.style.display = 'none';
+            link.href = blobUrl;
+            link.download = safeName;
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => {
+                URL.revokeObjectURL(blobUrl);
+                link.remove();
+            }, 1500);
+            if (showToast) mostrarToast(`Salvo na sua pasta Downloads: ${safeName}`);
+        } catch (err) {
+            console.warn('Fallback download:', err);
+            const link = document.createElement('a');
+            link.style.display = 'none';
+            link.href = url;
+            link.download = filename || 'foto.jpg';
+            link.target = '_blank';
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => link.remove(), 1500);
+            if (showToast) mostrarToast(`Salvo na sua pasta Downloads: ${filename || 'foto.jpg'}`);
+        }
+    }
+
+    function downloadCurrentImage(event) {
+        event?.stopPropagation?.();
+        const item = imagePreviewItems[imagePreviewIndex];
+        if (!item) return;
+        const url = item.dataset.imageUrl || item.href;
+        const filename = (url || '').split('/').pop().split('?')[0] || 'foto.jpg';
+        downloadMediaUrl(url, filename);
+    }
+
+    async function downloadAlbumPhotos(album) {
+        const rows = Array.from(album.querySelectorAll(':scope > .message-row[data-album-image="true"]'));
+        if (!rows.length) return;
+        mostrarToast(`Baixando ${rows.length} foto${rows.length > 1 ? 's' : ''}...`);
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const link = row.querySelector('.media-image-trigger');
+            const url = link?.dataset?.imageUrl || link?.href;
+            if (url) {
+                const ext = url.split('.').pop().split('?')[0].toLowerCase() || 'jpg';
+                const filename = `foto_${i + 1}.${ext.length <= 4 ? ext : 'jpg'}`;
+                await downloadMediaUrl(url, filename, false, false);
+                if (i < rows.length - 1) {
+                    await new Promise(r => setTimeout(r, 450));
+                }
+            }
+        }
+        mostrarToast('Fotos salvas na pasta Downloads');
     }
 
     document.addEventListener('click', (event) => {
@@ -2376,25 +2596,36 @@
         renderChatsList();
     }
 
+    function setQueueMenuOpen(open) {
+        const menu = document.getElementById('queue-menu');
+        const btn = document.getElementById('queue-menu-btn');
+        if (!menu) return;
+        const isOpen = Boolean(open);
+        menu.classList.toggle('is-open', isOpen);
+        btn?.classList.toggle('is-open', isOpen);
+        btn?.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    }
+
     function toggleQueueMenu() {
-        document.getElementById('queue-menu')?.classList.toggle('is-open');
+        const menu = document.getElementById('queue-menu');
+        setQueueMenuOpen(!menu?.classList.contains('is-open'));
     }
 
     function selectQueueMenu(tabName) {
         changeQueueTab(tabName);
-        document.getElementById('queue-menu')?.classList.remove('is-open');
+        setQueueMenuOpen(false);
     }
 
     document.addEventListener('click', (event) => {
         const menu = document.getElementById('queue-menu');
         if (!menu?.classList.contains('is-open')) return;
-        if (event.target.closest?.('#queue-menu, [aria-label="Menu de atendimentos"]')) return;
-        menu.classList.remove('is-open');
+        if (event.target.closest?.('#queue-menu, #queue-menu-btn')) return;
+        setQueueMenuOpen(false);
     }, true);
 
     async function sairDaCentral(event) {
         event?.stopPropagation();
-        document.getElementById('queue-menu')?.classList.remove('is-open');
+        setQueueMenuOpen(false);
         // A navegação não deve ficar esperando o servidor terminar outras
         // consultas (conversas, presença ou fotos).
         markSessionExpired();
@@ -2476,6 +2707,52 @@
     function iniciarConversaContato(phone, name) {
         if (!phone) return;
         iniciarAtendimentoComContato({ number: phone, name: name || `Contato ${phone}` });
+    }
+
+    function extractPhoneFromVcard(vcard) {
+        if (!vcard) return '';
+        const lines = String(vcard).split(/\r?\n/);
+        for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (/^(?:[^:]*\.)?TEL(?:[;:]|$)/i.test(line)) {
+                const waidMatch = line.match(/waid=(\d+)/i);
+                if (waidMatch && waidMatch[1]) return waidMatch[1];
+                const colonIdx = line.indexOf(':');
+                if (colonIdx !== -1) {
+                    const digits = line.slice(colonIdx + 1).replace(/\D/g, '');
+                    if (digits) return digits;
+                }
+            }
+        }
+        return '';
+    }
+
+    async function salvarContatoCard(phone, name, btn) {
+        if (!phone) return;
+        const contactName = (name || '').trim() || `Contato ${phone}`;
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/whatsapp/contacts/local', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: contactName,
+                    number: phone
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                mostrarToast(data.detail || 'Não foi possível salvar o contato');
+                return;
+            }
+            mostrarToast(`Contato "${contactName}" salvo com sucesso`);
+            if (btn) btn.textContent = 'Salvo ✓';
+        } catch (_) {
+            mostrarToast('Erro ao salvar contato');
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     }
 
     async function iniciarAtendimentoComContato(contact) {
@@ -2861,6 +3138,32 @@
         }
     }
 
+    let timelineUserPinnedToBottom = true;
+    let timelineResizeObserver = null;
+
+    function onTimelineMediaLoaded(el) {
+        const timeline = document.getElementById('chat-timeline');
+        if (!timeline) return;
+        if (timelineUserPinnedToBottom) {
+            timeline.scrollTop = timeline.scrollHeight;
+        }
+        updateLatestMessageButton();
+    }
+
+    function initTimelineScrollObserver() {
+        const timeline = document.getElementById('chat-timeline');
+        if (!timeline || timelineResizeObserver) return;
+        if (window.ResizeObserver) {
+            timelineResizeObserver = new ResizeObserver(() => {
+                if (timelineUserPinnedToBottom) {
+                    timeline.scrollTop = timeline.scrollHeight;
+                }
+                updateLatestMessageButton();
+            });
+            timelineResizeObserver.observe(timeline);
+        }
+    }
+
     async function loadMessages(ticketId) {
         const loadToken = ++messageHistoryLoadToken;
         try {
@@ -2881,12 +3184,22 @@
             cancelarSelecaoMensagens();
             timeline.innerHTML = '';
             lastTimelineMessageId = 0;
+            timelineUserPinnedToBottom = true;
             messages.forEach(m => appendMessageToTimeline(m, false));
             
-            setTimeout(() => {
+            // Garante que a conversa sempre role até o final com segurança,
+            // mesmo conforme imagens e mídias terminam de carregar.
+            const scrollBottom = () => {
+                if (!timeline) return;
                 timeline.scrollTop = timeline.scrollHeight;
                 updateLatestMessageButton();
-            }, 50);
+            };
+            scrollBottom();
+            requestAnimationFrame(scrollBottom);
+            setTimeout(scrollBottom, 60);
+            setTimeout(scrollBottom, 180);
+            setTimeout(scrollBottom, 450);
+            setTimeout(scrollBottom, 900);
         } catch(e) {
             if (loadToken !== messageHistoryLoadToken) return;
             console.error("Erro ao carregar mensagens:", e);
@@ -2970,8 +3283,12 @@
     function scrollToLatestMessage() {
         const timeline = document.getElementById('chat-timeline');
         if (!timeline) return;
+        timelineUserPinnedToBottom = true;
         timeline.scrollTo({top: timeline.scrollHeight, behavior: 'smooth'});
-        setTimeout(updateLatestMessageButton, 350);
+        setTimeout(() => {
+            timeline.scrollTop = timeline.scrollHeight;
+            updateLatestMessageButton();
+        }, 350);
     }
 
     function renderWhatsAppStatusIcon(status) {
@@ -3026,7 +3343,7 @@
         const mediaInfo = parseTimelineMedia(m.mensagem);
         if (mediaInfo?.type === 'image') {
             row.dataset.albumImage = 'true';
-            row.dataset.albumSender = String(m.whatsapp_participant || m.usuario || '');
+            row.dataset.albumSender = m.is_me ? 'me' : String(m.whatsapp_participant || m.usuario || 'cliente').trim().toLowerCase();
             row.dataset.albumSide = m.is_me ? 'sent' : 'received';
             row.dataset.albumTime = String(parseTimelineTimestamp(m.data_hora));
         }
@@ -3065,7 +3382,7 @@
                 media.url = new URL(`/api/whatsapp/media/${encodeURIComponent(mediaFilename)}`, window.location.origin).href;
             }
             if (media.type === 'image') {
-                formattedMsg = `<div class="media-type-label mb-2 text-[10px] font-black uppercase tracking-wider text-slate-400">📷 Foto ${directionF}</div><a href="${escapeHtml(media.url)}" class="media-image-trigger" data-image-url="${escapeHtml(media.url)}" aria-label="Ampliar imagem"><img src="${escapeHtml(media.url)}" class="rounded-xl object-contain" alt="Imagem ${directionF}">${caption}</a>`;
+                formattedMsg = `<div class="media-type-label mb-2 text-[10px] font-black uppercase tracking-wider text-slate-400">📷 Foto ${directionF}</div><a href="${escapeHtml(media.url)}" class="media-image-trigger" data-image-url="${escapeHtml(media.url)}" aria-label="Ampliar imagem"><img src="${escapeHtml(media.url)}" class="rounded-xl object-contain" alt="Imagem ${directionF}" onload="onTimelineMediaLoaded(this)" onerror="onTimelineMediaLoaded(this)">${caption}</a>`;
             } else if (media.type === 'gif') {
                 const isVideoGif = String(media.mime || '').startsWith('video/');
                 formattedMsg = isVideoGif
@@ -3111,7 +3428,7 @@
                 const contactJson = messageText.slice(9, -1);
                 const ct = JSON.parse(contactJson);
                 const ctName = escapeHtml(ct.name || 'Contato');
-                const ctPhone = ct.phone || '';
+                const ctPhone = ct.phone || extractPhoneFromVcard(ct.vcard);
                 const initials = (ct.name || 'C').trim().split(/\s+/).slice(0, 2)
                     .map(w => w[0]).join('').toUpperCase();
                 formattedMsg = `
@@ -3119,15 +3436,26 @@
                     <div class="contact-card-header">
                         <div class="contact-card-avatar">${initials}</div>
                         <div class="contact-card-info">
-                            <div class="contact-card-name">${ctName}</div>
+                            <div class="contact-card-name" title="${ctName}">${ctName}</div>
                             ${ctPhone ? `<div class="contact-card-phone">${escapeHtml(ctPhone)}</div>` : ''}
                         </div>
                     </div>
-                    ${ctPhone ? `<button type="button"
-                        class="contact-card-action"
-                        onclick="iniciarConversaContato('${escapeHtml(ct.phone)}','${escapeHtml(ct.name || '')}')">
-                        💬 Conversar
-                    </button>` : ''}
+                    ${ctPhone ? `<div class="contact-card-actions">
+                        <button type="button"
+                            class="contact-card-action"
+                            data-phone="${escapeHtml(ctPhone)}"
+                            data-name="${escapeHtml(ct.name || '')}"
+                            onclick="iniciarConversaContato(this.dataset.phone, this.dataset.name)">
+                            Conversar
+                        </button>
+                        <button type="button"
+                            class="contact-card-action"
+                            data-phone="${escapeHtml(ctPhone)}"
+                            data-name="${escapeHtml(ct.name || '')}"
+                            onclick="salvarContatoCard(this.dataset.phone, this.dataset.name, this)">
+                            Salvar contato
+                        </button>
+                    </div>` : ''}
                 </div>`;
             } catch (_) {
                 formattedMsg = '<span class="text-slate-400">📇 Contato recebido</span>';
@@ -3167,7 +3495,10 @@
             ${m.favorito ? `<span class="favorite-message-indicator" title="Mensagem favoritada" aria-label="Mensagem favoritada">★</span>` : ''}
             ${messageActions}
             <div class="flex items-end justify-between gap-4 mt-1">
-                ${replyAction}
+                <div class="flex items-center gap-2">
+                    ${replyAction}
+                    ${media?.url ? `<button type="button" onclick="downloadMediaUrl('${escapeHtml(media.url)}', '${escapeHtml(media.filename || 'foto.jpg')}')" class="text-[10px] font-bold text-slate-400 hover:text-emerald-300 flex items-center gap-1" title="Baixar foto"><svg class="w-3 h-3 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>Baixar</button>` : ''}
+                </div>
                 <div class="bubble-meta ml-auto shrink-0">
                     <span>${timeStr}</span>
                     ${ticks}
@@ -3207,6 +3538,10 @@
                 optionsMenu.appendChild(option);
             };
             addOption('↶  Responder', () => replyToMessage(m.id));
+            if (media?.url) {
+                const mediaFilename = media.filename || (media.url.split('/').pop().split('?')[0]) || 'foto.jpg';
+                addOption('⬇  Baixar mídia', () => downloadMediaUrl(media.url, mediaFilename));
+            }
             addOption('▣  Copiar', () => copyMessageText(m.id));
             if (!m.is_me) addOption('Marcar como não lida', () => marcarComoNaoLida(activeTicketId));
             if (m.whatsapp_message_id) addOption('☺  Reagir', () => reactToMessage(m.id));
@@ -3260,31 +3595,30 @@
 
         const previousTime = Number(previousRow.dataset.albumTime);
         const currentTime = Number(row.dataset.albumTime);
-        const interval = currentTime - previousTime;
-        if (!Number.isFinite(interval) || interval < 0 || interval > 600000) return;
+        const interval = Math.abs(currentTime - previousTime);
+        if (!Number.isFinite(interval) || interval > 600000) return;
 
         let album = previous?.matches('.media-album') ? previous : null;
         if (!album) {
-            // Só cria álbum a partir da quarta foto consecutiva. As três
-            // primeiras permanecem como mensagens individuais.
+            // Agrupa fotos consecutivas enviadas no mesmo bloco (a partir de 2 fotos)
             const chain = [previousRow];
             let cursor = previousRow.previousElementSibling;
             while (cursor?.matches('.message-row[data-album-image="true"]')) {
                 if (cursor.dataset.albumSender !== row.dataset.albumSender || cursor.dataset.albumSide !== row.dataset.albumSide) break;
                 const cursorTime = Number(cursor.dataset.albumTime);
                 const nextTime = Number(chain[chain.length - 1].dataset.albumTime);
-                if (!Number.isFinite(cursorTime) || !Number.isFinite(nextTime) || nextTime - cursorTime < 0 || nextTime - cursorTime > 600000) break;
+                if (!Number.isFinite(cursorTime) || !Number.isFinite(nextTime) || Math.abs(nextTime - cursorTime) > 600000) break;
                 chain.push(cursor);
                 cursor = cursor.previousElementSibling;
             }
-            if (chain.length < 3) return;
+            if (chain.length < 1) return;
             chain.reverse();
 
             album = document.createElement('div');
             album.className = 'media-album';
             album.dataset.albumSide = row.dataset.albumSide;
             const senderLabel = chain[0].querySelector('.message-sender-label');
-            if (senderLabel) {
+            if (senderLabel && row.dataset.albumSide === 'received') {
                 const header = document.createElement('div');
                 header.className = 'media-album-header';
                 header.dataset.albumSide = row.dataset.albumSide;
@@ -3303,28 +3637,87 @@
         atualizarVisualAlbum(album);
     }
 
+    function replyToAlbum(album, messageId) {
+        const rows = Array.from(album.querySelectorAll(':scope > .message-row[data-album-image="true"]'));
+        const count = rows.length;
+        const targetRow = (messageId ? album.querySelector(`:scope > [data-message-id="${messageId}"]`) : null) || rows.at(-1);
+        if (!targetRow) return;
+        const targetId = targetRow.dataset.messageId;
+        const sender = album.querySelector('.media-album-header')?.textContent?.trim() || targetRow.querySelector('.message-sender-label')?.textContent?.trim() || 'Cliente';
+        const label = count > 1 ? `📷 ${count} fotos` : '📷 Foto';
+        replyToMessageState = { id: targetId, text: label, user: sender };
+        const userEl = document.getElementById('reply-preview-user');
+        const textEl = document.getElementById('reply-preview-text');
+        if (userEl) userEl.textContent = replyToMessageState.user;
+        if (textEl) textEl.textContent = replyToMessageState.text;
+        const preview = document.getElementById('reply-preview');
+        if (preview) {
+            preview.classList.remove('hidden');
+            preview.classList.add('flex');
+        }
+        document.getElementById('msg-input')?.focus();
+    }
+
     function atualizarVisualAlbum(album) {
         const rows = Array.from(album.querySelectorAll(':scope > .message-row[data-album-image="true"]'));
+        const total = rows.length;
+        album.dataset.count = String(total);
+
         rows.forEach((item, index) => {
             const overflow = index >= 4;
             item.classList.toggle('media-album-overflow', overflow);
             item.style.display = overflow ? 'none' : 'block';
             item.style.visibility = overflow ? 'hidden' : 'visible';
+            item.querySelectorAll('.media-album-more').forEach(el => el.remove());
         });
-        album.style.minHeight = rows.length ? '176px' : '';
 
-        const footer = album.querySelector(':scope > .media-album-footer');
-        const latestMetadata = rows.at(-1)?.querySelector('.bubble-meta');
-        if (footer && latestMetadata) footer.replaceChildren(latestMetadata);
-
-        album.querySelector('.media-album-more')?.remove();
-        if (rows.length > 4) {
-            const lastVisibleLink = rows[3].querySelector('.media-image-trigger');
-            if (lastVisibleLink) {
+        // Overlay idêntico ao WhatsApp na 4ª foto se houver mais de 4 fotos (ex: +13 para 16 fotos)
+        if (total > 4 && rows[3]) {
+            const fourthLink = rows[3].querySelector('.media-image-trigger');
+            if (fourthLink) {
                 const overlay = document.createElement('span');
                 overlay.className = 'media-album-more';
-                overlay.textContent = `+${rows.length - 4}`;
-                lastVisibleLink.appendChild(overlay);
+                overlay.textContent = `+${total - 3}`;
+                overlay.title = `Ver mais ${total - 3} fotos (${total} fotos no total)`;
+                fourthLink.appendChild(overlay);
+            }
+        }
+
+        const footer = album.querySelector(':scope > .media-album-footer');
+        const latestRow = rows.at(-1);
+        if (footer && latestRow) {
+            const latestActions = latestRow.querySelector('.message-actions') || album.querySelector('.message-actions');
+            rows.forEach((item) => item.querySelectorAll('.message-reaction').forEach((reaction) => reaction.remove()));
+            album.querySelectorAll(':scope > .message-actions').forEach((action) => {
+                if (action !== latestActions) action.remove();
+            });
+            if (latestActions) album.appendChild(latestActions);
+
+            footer.innerHTML = '';
+            const latestMetadata = latestRow.querySelector('.bubble-meta');
+            if (latestMetadata) {
+                const metaClone = latestMetadata.cloneNode(true);
+                metaClone.style.display = 'flex';
+                metaClone.classList.add('ml-auto');
+                footer.appendChild(metaClone);
+            }
+
+            const albumMenu = latestRow.querySelector('.message-menu') || latestActions?.querySelector('.message-menu');
+            if (albumMenu) {
+                let albumDownloadOption = albumMenu.querySelector('.album-download-option');
+                if (!albumDownloadOption) {
+                    albumDownloadOption = document.createElement('button');
+                    albumDownloadOption.type = 'button';
+                    albumDownloadOption.className = 'album-download-option flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-[11px] font-medium text-slate-200 hover:bg-white/10';
+                    albumMenu.appendChild(albumDownloadOption);
+                }
+                albumDownloadOption.textContent = total > 1 ? `Baixar fotos (${total})` : 'Baixar foto';
+                albumDownloadOption.onclick = (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    downloadAlbumPhotos(album);
+                    albumMenu.classList.add('hidden');
+                };
             }
         }
     }
@@ -4831,7 +5224,11 @@
             fecharMenusMensagem();
             updateLatestMessageButton();
             if (event.currentTarget.scrollTop <= 80) loadOlderMessages();
+            // Rastreia se o usuário está "colado" no fundo (para auto-scroll quando imagens carregam)
+            const tl = event.currentTarget;
+            timelineUserPinnedToBottom = (tl.scrollHeight - tl.scrollTop - tl.clientHeight) < 60;
         }, {passive: true});
+        initTimelineScrollObserver();
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) {
                 stopTitleBlink();

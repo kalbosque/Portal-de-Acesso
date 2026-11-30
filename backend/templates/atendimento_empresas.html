@@ -5,8 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Empresas do Atendimento | {{ config.APP_NAME }}</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .scroll-controls { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 60; display: flex; flex-direction: column; gap: .5rem; }
+        .scroll-control { display: grid; width: 2.75rem; height: 2.75rem; place-items: center; border: 1px solid rgba(255,255,255,.14); border-radius: .85rem; color: #d1fae5; background: rgba(15,23,42,.88); box-shadow: 0 10px 25px rgba(0,0,0,.3); cursor: pointer; font-size: 1.35rem; line-height: 1; transition: background .2s, transform .2s; backdrop-filter: blur(10px); }
+        .scroll-control:hover { background: rgba(16,185,129,.28); transform: translateY(-2px); }
+        .scroll-control:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
+        .scroll-control[hidden] { display: none; }
+    </style>
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100">
+    <div class="scroll-controls" aria-label="Controles de rolagem">
+        <button id="scroll-to-top" class="scroll-control" type="button" title="Subir para o início" aria-label="Subir para o início" onclick="window.scrollTo(0, 0)">↑</button>
+        <button id="scroll-to-bottom" class="scroll-control" type="button" title="Descer para o final" aria-label="Descer para o final" onclick="window.scrollTo(0, document.documentElement.scrollHeight)">↓</button>
+    </div>
     <main class="mx-auto max-w-7xl px-4 py-8">
         <div class="mb-8 flex flex-wrap items-center justify-between gap-6 rounded-3xl border border-white/10 bg-slate-900/60 p-6 md:p-8 shadow-2xl backdrop-blur-xl">
             <div>
@@ -521,6 +532,21 @@
         async function salvarWhatsappLinha(companyId) { const instance = document.getElementById(`editor-instance-${companyId}`).value.trim(); const label = document.getElementById(`editor-label-${companyId}`).value.trim(); if (!instance || !label) return mostrar('Informe a instância e o rótulo.', false); const body = new FormData(); body.append('instance_name', instance); body.append('label', label); body.append('padrao', 'false'); await api(`/api/atendimento/tenants/companies/${companyId}/instances`, {method:'POST', body}); mostrar('WhatsApp adicionado à empresa.'); await carregar(); }
         async function alterarStatusSelecionado() { const companyId = document.getElementById('empresaStatus').value; const status = document.getElementById('novoStatus').value; if (!companyId) return mostrar('Selecione uma empresa.', false); try { const body = new FormData(); body.append('status', status); await api(`/api/atendimento/tenants/companies/${companyId}/status`, {method:'POST', body}); mostrar(status === 'suspensa' ? 'Empresa suspensa. O acesso foi bloqueado.' : 'Status atualizado.'); await carregar(); } catch (e) { mostrar(e.message, false); } }
         carregar();
+    </script>
+    <script>
+        const scrollToTopButton = document.getElementById('scroll-to-top');
+        const scrollToBottomButton = document.getElementById('scroll-to-bottom');
+        function updateScrollControls() {
+            const currentPosition = window.scrollY || document.documentElement.scrollTop;
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            scrollToTopButton.hidden = false;
+            scrollToBottomButton.hidden = maxScroll <= 80 || currentPosition >= maxScroll - 80;
+        }
+        scrollToTopButton.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+        scrollToBottomButton.addEventListener('click', () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }));
+        window.addEventListener('scroll', updateScrollControls, { passive: true });
+        window.addEventListener('resize', updateScrollControls);
+        updateScrollControls();
     </script>
     {% endif %}
 </body>

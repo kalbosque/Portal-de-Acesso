@@ -6,6 +6,12 @@
 <style>
     body:has(.contacts-page) main { padding-top: 1rem; padding-bottom: 2rem; }
     .contacts-page { min-height: calc(100dvh - 150px); background: #0b141a; border: 1px solid rgba(255,255,255,.08); border-radius: 1.75rem; padding: 2rem; }
+    .scroll-controls { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 60; display: flex; flex-direction: column; gap: .5rem; }
+    .scroll-control { display: grid; width: 2.75rem; height: 2.75rem; place-items: center; border: 1px solid rgba(255,255,255,.14); border-radius: .85rem; color: #d1fae5; background: rgba(15,23,42,.88); box-shadow: 0 10px 25px rgba(0,0,0,.3); cursor: pointer; font-size: 1.35rem; line-height: 1; transition: opacity .2s, background .2s, transform .2s; backdrop-filter: blur(10px); }
+    .scroll-control:hover { background: rgba(16,185,129,.28); transform: translateY(-2px); }
+    .scroll-control:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
+    .scroll-control[hidden] { display: none; }
+    @media (max-width: 640px) { .scroll-controls { right: .75rem; bottom: .75rem; } .scroll-control { width: 2.5rem; height: 2.5rem; } }
     @media (min-width: 1201px) { body:has(.contacts-page) main { padding-left: 220px; } }
 </style>
 
@@ -33,6 +39,11 @@
         <span id="contact-count" class="text-xs text-slate-500"></span>
     </div>
     <div id="contacts-grid" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"><div class="col-span-full py-20 text-center text-sm text-slate-500">Clique em sincronizar para carregar seus contatos.</div></div>
+</div>
+
+<div class="scroll-controls" aria-label="Controles de rolagem">
+    <button id="scroll-to-top" class="scroll-control" type="button" title="Subir para o início" aria-label="Subir para o início" onclick="window.scrollTo(0, 0)" hidden>↑</button>
+    <button id="scroll-to-bottom" class="scroll-control" type="button" title="Descer para o final" aria-label="Descer para o final" onclick="window.scrollTo(0, document.documentElement.scrollHeight)">↓</button>
 </div>
 
 <div id="start-modal" class="fixed inset-0 z-[100] hidden items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
@@ -240,6 +251,21 @@ function loadMoreContacts() {
     visibleCount += 60;
     renderContacts(false);
 }
+
+const scrollToTopButton = document.getElementById('scroll-to-top');
+const scrollToBottomButton = document.getElementById('scroll-to-bottom');
+function updateScrollControls() {
+    const currentPosition = window.scrollY || document.documentElement.scrollTop;
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    scrollToTopButton.hidden = currentPosition <= 80;
+    scrollToBottomButton.hidden = maxScroll <= 80 || currentPosition >= maxScroll - 80;
+}
+scrollToTopButton.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+scrollToBottomButton.addEventListener('click', () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }));
+window.addEventListener('scroll', updateScrollControls, { passive: true });
+window.addEventListener('resize', updateScrollControls);
+window.addEventListener('load', updateScrollControls);
+updateScrollControls();
 
 // Scroll infinito automático ao rolar até o final da página
 window.addEventListener('scroll', () => {
