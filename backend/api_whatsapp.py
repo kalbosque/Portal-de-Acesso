@@ -70,9 +70,12 @@ def serve_whatsapp_media(filename: str, request: Request):
 
 _whatsapp_columns_ready = False
 _connected_map_cache = {"expires_at": 0.0, "value": {}}
+_contacts_cache: dict[str, tuple[float, list]] = {}
+_CONTACTS_CACHE_TTL = 180  # 3 minutos de cache para evitar sobrecarga na Evolution API
 _group_name_cache = {}
 _GROUP_NAME_CACHE_TTL = 600
 DISPLAY_TIMEZONE = ZoneInfo("America/Porto_Velho")
+_agenda_pending_slots: dict[str, tuple[str, str, float]] = {}
 
 
 def _get_instance_presence(instance: dict) -> tuple[str, set]:
@@ -412,6 +415,39 @@ async def update_attendance_identity(
         session.add(user)
         session.commit()
         return {"success": True, "nome": user.nome or user.username, "logo_url": user.foto_perfil_url or ""}
+
+
+@router.post("/identity/login-logo")
+async def update_attendance_login_logo(
+    request: Request,
+    logo: Optional[UploadFile] = File(None),
+):
+    """Atualiza somente a logo exibida na tela inicial de login da Central."""
+    if not _can_edit_identity(request):
+        raise HTTPException(status_code=403, detail="Sem permissão para alterar a logo da tela de login.")
+    if not logo or not logo.filename:
+        raise HTTPException(status_code=400, detail="Selecione uma imagem para a tela de login.")
+
+    allowed = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/svg+xml": ".svg"}
+    ext = allowed.get(logo.content_type or "") or os.path.splitext(logo.filename)[1].lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg"}:
+        raise HTTPException(status_code=400, detail="Use uma imagem JPG, PNG, WEBP, GIF ou SVG.")
+    content = await logo.read()
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="A imagem deve ter no máximo 5 MB.")
+
+    folder = os.path.join(_BASE_DIR, "public_html", "uploads")
+    os.makedirs(folder, exist_ok=True)
+    filename = f"atendimento-login-logo{ext}"
+    with open(os.path.join(folder, filename), "wb") as output:
+        output.write(content)
+
+    config = get_whatsapp_config()
+    config["APP_ATENDIMENTO_LOGIN_LOGO_URL"] = f"uploads/{filename}?v={int(time.time())}"
+    with open(CONFIG_FILE, "w", encoding="utf-8") as output:
+        json.dump(config, output, indent=4, ensure_ascii=False)
+        output.write("\n")
+    return {"success": True, "logo_url": config["APP_ATENDIMENTO_LOGIN_LOGO_URL"]}
 
 
 @router.get("/identity/me")
@@ -774,6 +810,90 @@ def send_whatsapp_text(number: str, text: str, instance: Optional[str] = None) -
     return False
 
 
+def send_whatsapp_agenda_menu(number: str, welcome_text: str, instance: Optional[str] = None) -> bool:
+    """Envia o menu da agenda como lista clicável, com fallback para texto."""
+    resolved_instance = resolve_configured_instance(instance)
+    base_url, wa_token, resolved_instance = get_evolution_api_endpoints(resolved_instance)
+    if not base_url or not resolved_instance:
+        return send_whatsapp_text(number, welcome_text, instance)
+
+    headers = {"Content-Type": "application/json"}
+    if wa_token:
+        headers["apikey"] = wa_token
+    payload = {
+        "number": number,
+        "title": "Menu de atendimento",
+        "description": welcome_text,
+        "buttonText": "Ver opções",
+        "footerText": "Escolha uma opção para continuar",
+        "sections": [{
+            "title": "Opções",
+            "rows": [
+                {"title": "Agendar um horário", "description": "Escolha um dia e horário", "rowId": "1"},
+                {"title": "Ver serviços e valores", "description": "Confira os serviços disponíveis", "rowId": "2"},
+                {"title": "Consultar meu agendamento", "description": "Veja seus agendamentos ativos", "rowId": "3"},
+                {"title": "Endereço e horários", "description": "Consulte localização e funcionamento", "rowId": "4"},
+                {"title": "Falar com a recepção", "description": "Solicite atendimento humano", "rowId": "5"},
+            ],
+        }],
+        "delay": 1200,
+    }
+    try:
+        response = requests.post(f"{base_url}/message/sendList/{resolved_instance}", json=payload, headers=headers, timeout=8)
+        if response.status_code in (200, 201):
+            return True
+        print(f"[AgendamentoBot] Lista interativa indisponível ({response.status_code}): {response.text[:500]}; usando texto.")
+    except Exception as exc:
+        print(f"[AgendamentoBot] Falha na lista interativa; usando texto: {exc}")
+    return send_whatsapp_text(number, welcome_text, instance)
+
+
+def send_whatsapp_agenda_slots(number: str, intro: str, days: list[dict], instance: Optional[str] = None) -> bool:
+    """Envia os horários como opções selecionáveis e mantém fallback em texto."""
+    resolved_instance = resolve_configured_instance(instance)
+    base_url, wa_token, resolved_instance = get_evolution_api_endpoints(resolved_instance)
+    if not base_url or not resolved_instance:
+        return send_whatsapp_text(number, intro, instance)
+
+    rows = []
+    for day in days:
+        for slot in day.get("slots", []):
+            rows.append({
+                "title": f"{day.get('label', day.get('data', ''))} — {slot}",
+                "description": "Toque para selecionar este horário",
+                "rowId": f"agenda_slot|{day.get('data')}|{slot}",
+            })
+    rows = rows[:10]
+    if not rows:
+        return send_whatsapp_text(number, intro, instance)
+
+    headers = {"Content-Type": "application/json"}
+    if wa_token:
+        headers["apikey"] = wa_token
+    payload = {
+        "number": number,
+        "title": "Escolha um horário",
+        "description": intro,
+        "buttonText": "Ver horários",
+        "footerText": "Toque em um horário para selecionar",
+        "sections": [{"title": "Horários disponíveis", "rows": rows}],
+        "delay": 1200,
+    }
+    try:
+        response = requests.post(
+            f"{base_url}/message/sendList/{resolved_instance}",
+            json=payload,
+            headers=headers,
+            timeout=8,
+        )
+        if response.status_code in (200, 201):
+            return True
+        print(f"[AgendamentoBot] Lista de horários indisponível ({response.status_code}): {response.text[:500]}; usando texto.")
+    except Exception as exc:
+        print(f"[AgendamentoBot] Falha na lista de horários; usando texto: {exc}")
+    return send_whatsapp_text(number, intro, instance)
+
+
 def _instance_connected_numbers(instance: Optional[str]) -> set[str]:
     """Obtém os números da própria instância para bloquear auto-mensagens.
 
@@ -918,8 +1038,9 @@ def send_whatsapp_reaction(number: str, message_id: str, reaction: str, instance
     key = {"remoteJid": target_jid, "fromMe": bool(from_me), "id": message_id}
     if participant:
         key["participant"] = str(participant)
-    # Evolution v2 espera estes nomes; o formato key/reaction gera 400.
-    payload = {"reactionKey": key, "reactionMessage": reaction}
+    # O endpoint sendReaction da Evolution exige exatamente as propriedades
+    # `key` e `reaction`. Os nomes reactionKey/reactionMessage geram HTTP 400.
+    payload = {"key": key, "reaction": reaction}
     last_error = ""
     for attempt in range(2):
         try:
@@ -2533,22 +2654,72 @@ def get_whatsapp_chats(request: Request):
         return resultado
 
 
+def _get_local_whatsapp_contacts(instance: Optional[str] = None):
+    """Retorna contatos locais quando a sincronização externa não estiver disponível."""
+    with Session(engine) as session:
+        local = session.exec(select(ContatoWhatsApp).order_by(ContatoWhatsApp.nome)).all()
+    result = []
+    for item in local:
+        if instance and item.whatsapp_instance and item.whatsapp_instance != instance:
+            continue
+        number = _real_contact_number({"number": item.numero})
+        if not number:
+            continue
+        result.append({
+            "id": item.id,
+            "name": item.nome or "Sem nome",
+            "number": item.numero,
+            "company": item.empresa or "",
+            "note": item.observacao or "",
+            "instance": item.whatsapp_instance or instance or get_default_whatsapp_instance(get_whatsapp_config()) or "",
+            "local": True,
+            "is_local": True,
+        })
+    return result
+
+
 @router.get("/contacts")
 def get_whatsapp_contacts(request: Request, instance: Optional[str] = None):
     _require_atendimento_access(request)
     _ensure_whatsapp_columns()
+    if not instance and atendimento_multiempresa_enabled() and get_signed_cookie(request, "user_role") != "admin":
+        try:
+            context = resolve_context(request)
+            with Session(engine) as session:
+                tenant_instance = session.exec(text("""
+                    SELECT instance_name
+                    FROM instancias_whatsapp_tenant
+                    WHERE empresa_atendimento_id = :tenant_id AND ativa = TRUE
+                    ORDER BY padrao DESC, instance_name
+                    LIMIT 1
+                """).bindparams(tenant_id=context.tenant_id)).first()
+            if tenant_instance:
+                instance = str(tenant_instance[0])
+        except Exception:
+            pass
     base_url, wa_token, resolved = get_evolution_api_endpoints(instance)
     if not base_url:
-        raise HTTPException(status_code=400, detail="WhatsApp não configurado")
+        return _get_local_whatsapp_contacts(instance)
+
+    # Cache em memória para evitar chamadas lentas repetidas à Evolution API
+    cache_key = f"{resolved or ''}:{instance or ''}"
+    now = time.time()
+    cached = _contacts_cache.get(cache_key)
+    force_refresh = request.query_params.get("refresh") == "1"
+    if cached and not force_refresh:
+        cached_time, cached_data = cached
+        if now - cached_time < _CONTACTS_CACHE_TTL:
+            return cached_data
+
     try:
         response = requests.post(
             f"{base_url}/chat/findContacts/{resolved}",
             headers={"apikey": wa_token or "", "Content-Type": "application/json"},
             json={"where": {}, "take": 1000, "skip": 0, "orderBy": {}},
-            timeout=20,
+            timeout=10,
         )
         if not response.ok:
-            raise HTTPException(status_code=502, detail="Não foi possível sincronizar os contatos")
+            return _get_local_whatsapp_contacts(instance or resolved)
         payload = response.json()
         if isinstance(payload, list):
             contacts = payload
@@ -2603,11 +2774,15 @@ def get_whatsapp_contacts(request: Request, instance: Optional[str] = None):
                     "local": True,
                     "is_local": True,
                 })
+        _contacts_cache[cache_key] = (now, synced)
         return synced
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Erro ao sincronizar contatos: {exc}")
+        try:
+            return _get_local_whatsapp_contacts(instance or resolved)
+        except Exception:
+            raise HTTPException(status_code=502, detail=f"Erro ao sincronizar contatos: {exc}")
 
 
 @router.post("/contacts/start")
@@ -2700,6 +2875,7 @@ def create_local_contact(payload: dict = Body(...), request: Request = None):
         session.add(contact)
         session.commit()
         session.refresh(contact)
+        _contacts_cache.clear()
         return {"success": True, "id": contact.id}
 
 
@@ -2926,6 +3102,7 @@ def _unwrap_whatsapp_message(message_obj: dict) -> dict:
         "viewOnceMessageV2",
         "viewOnceMessageV2Extension",
         "documentWithCaptionMessage",
+        "editedMessage",
     )
     for _ in range(4):
         proxima = None
@@ -2944,7 +3121,7 @@ def _extract_whatsapp_text(message_obj: dict) -> str:
     """Lê textos de formatos alternativos sem transformar a mensagem em marcador."""
     if not isinstance(message_obj, dict):
         return ""
-    direct_keys = ("text", "body", "content", "conversation")
+    direct_keys = ("text", "body", "content", "conversation", "contentText")
     for key in direct_keys:
         value = message_obj.get(key)
         if isinstance(value, str) and value.strip():
@@ -2953,16 +3130,37 @@ def _extract_whatsapp_text(message_obj: dict) -> str:
         ("extendedTextMessage", "text"),
         ("textMessage", "text"),
         ("buttonsResponseMessage", "selectedDisplayText"),
+        ("listResponseMessage", "singleSelectReply"),
         ("listResponseMessage", "title"),
         ("templateButtonReplyMessage", "selectedDisplayText"),
         ("pollUpdateMessage", "name"),
+        ("buttonsMessage", "contentText"),
     )
     for parent, child in nested_keys:
         node = message_obj.get(parent)
         if isinstance(node, dict):
+            if parent == "listResponseMessage" and isinstance(node.get(child), dict):
+                selected = node[child]
+                value = selected.get("selectedRowId") or selected.get("selectedDisplayText")
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
             value = node.get(child)
             if isinstance(value, str) and value.strip():
                 return value.strip()
+
+    # Formatos especiais de mensagens interativas ou templates
+    if isinstance(message_obj.get("interactiveMessage"), dict):
+        interactive = message_obj["interactiveMessage"]
+        body = interactive.get("body")
+        if isinstance(body, dict) and isinstance(body.get("text"), str) and body["text"].strip():
+            return body["text"].strip()
+    if isinstance(message_obj.get("templateMessage"), dict):
+        tmpl = message_obj["templateMessage"]
+        hydrated = tmpl.get("hydratedTemplate")
+        if isinstance(hydrated, dict) and isinstance(hydrated.get("hydratedContentText"), str) and hydrated["hydratedContentText"].strip():
+            return hydrated["hydratedContentText"].strip()
+
+    return ""
 def _handle_agendamento_bot_interaction(
     phone_number: str,
     customer_name: str,
@@ -2983,7 +3181,167 @@ def _handle_agendamento_bot_interaction(
 
         nome_loja = settings.get("estabelecimento_nome") or "Nosso Estabelecimento"
         texto = (msg_text or "").strip()
+        # O WhatsApp pode entregar o comando formatado com asteriscos e
+        # alguns clientes colocam ';' depois do horário.
+        texto = re.sub(r"^[*_`]+|[*_`]+$", "", texto).strip()
+        texto = texto.replace("*", "").replace("_", "").replace("`", "").strip()
         texto_lower = texto.lower()
+        comando_agenda = bool(re.match(r"^agenda(?:r)?\b", texto_lower))
+
+        pending_key = f"{tenant_id}:{phone_number}"
+        pending = _agenda_pending_slots.get(pending_key)
+        if pending and pending[2] < time.time():
+            _agenda_pending_slots.pop(pending_key, None)
+            pending = None
+
+        if texto_lower.startswith("agenda_slot|"):
+            partes_slot = texto.split("|", 2)
+            if len(partes_slot) == 3:
+                _, data_selecionada, hora_selecionada = partes_slot
+                _agenda_pending_slots[pending_key] = (data_selecionada, hora_selecionada, time.time() + 900)
+                resposta = (
+                    f"✅ Horário selecionado: *{data_selecionada} às {hora_selecionada}*\n\n"
+                    "Agora informe o serviço desejado (ex.: *Corte*).\n"
+                    "Digite *0* para escolher outro horário."
+                )
+                background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
+                return True
+
+        if pending and texto_lower not in ("0", "5") and not comando_agenda:
+            data_selecionada, hora_selecionada, _ = pending
+            sucesso, msg_resultado, dt_agendado = api_atendimento_agenda.agendar_horario_bot(
+                nome_cliente=customer_name,
+                telefone=phone_number,
+                data_str=data_selecionada,
+                hora_str=hora_selecionada,
+                servico=texto,
+                tenant_id=tenant_id,
+            )
+            _agenda_pending_slots.pop(pending_key, None)
+            if sucesso and dt_agendado:
+                resposta = (
+                    "🎉 *Agendamento confirmado com sucesso!*\n\n"
+                    f"👤 *Cliente:* {customer_name}\n"
+                    f"📅 *Data:* {dt_agendado.strftime('%d/%m/%Y')} às {dt_agendado.strftime('%H:%M')}\n"
+                    f"✂️ *Serviço:* {texto}\n\n"
+                    "Se precisar de ajuda, digite *5* para falar com a recepção."
+                )
+                background_tasks.add_task(
+                    manager.broadcast,
+                    {
+                        "event": "new_appointment",
+                        "empresa_atendimento_id": tenant_id,
+                        "nome_cliente": customer_name,
+                        "telefone": phone_number,
+                        "servico": texto,
+                        "data_hora": dt_agendado.strftime("%d/%m/%Y %H:%M"),
+                    },
+                )
+            else:
+                resposta = f"⚠️ *Não foi possível confirmar o agendamento:*\n{msg_resultado}\n\nDigite *1* para escolher outro horário."
+            background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
+            return True
+        if texto_lower == "0":
+            _agenda_pending_slots.pop(pending_key, None)
+
+        if texto_lower.startswith("cancelar"):
+            partes_cancelar = texto.split()
+            if len(partes_cancelar) < 3:
+                resposta = "Para cancelar, envie: *CANCELAR [data] [horário]*\nExemplo: *CANCELAR 19/11 19:30*"
+            else:
+                encontrados = api_atendimento_agenda.localizar_agendamentos_cliente(
+                    phone_number, partes_cancelar[1], partes_cancelar[2], tenant_id=tenant_id
+                )
+                if len(encontrados) != 1:
+                    resposta = "⚠️ Não encontrei um agendamento exatamente nesse dia e horário."
+                else:
+                    cancelado, detalhe, _ = api_atendimento_agenda.cancelar_agendamento_cliente(
+                        phone_number, encontrados[0]["id"], tenant_id=tenant_id
+                    )
+                    resposta = ("✅ " if cancelado else "⚠️ ") + detalhe
+            background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
+            return True
+
+        if texto_lower.startswith(("remarcar", "remacar", "reagendar")):
+            partes_remarcar = texto.split()
+            remarcado = False
+            detalhe = "Formato de remarcação inválido."
+            agendamento_remarcado = None
+            data_nova = None
+            hora_nova = None
+
+            # Formato curto: quando existe somente um agendamento ativo,
+            # o cliente pode informar apenas o novo dia e horário.
+            if len(partes_remarcar) == 3:
+                ativos = api_atendimento_agenda.consultar_agendamentos_cliente(
+                    phone_number, tenant_id=tenant_id
+                )
+                if len(ativos) == 1:
+                    agendamento_id = ativos[0]["id"]
+                    data_nova, hora_nova = partes_remarcar[1], partes_remarcar[2]
+                    remarcado, detalhe, agendamento_remarcado = api_atendimento_agenda.remarcar_agendamento_cliente(
+                        phone_number, agendamento_id, data_nova, hora_nova, tenant_id=tenant_id
+                    )
+                elif not ativos:
+                    detalhe = "Não encontrei nenhum agendamento ativo para este número."
+                else:
+                    detalhe = (
+                        "Você possui mais de um agendamento. Para eu identificar o correto, "
+                        "envie: *REMARCAR [data atual] [horário atual] [nova data] [novo horário]*"
+                    )
+            # Formato completo e sem números de identificação:
+            # REMARCAR [data atual] [horário atual] [nova data] [novo horário]
+            elif len(partes_remarcar) >= 5:
+                encontrados = api_atendimento_agenda.localizar_agendamentos_cliente(
+                    phone_number, partes_remarcar[1], partes_remarcar[2], tenant_id=tenant_id
+                )
+                data_nova, hora_nova = partes_remarcar[3], partes_remarcar[4]
+                if len(encontrados) != 1:
+                    detalhe = "Não encontrei um agendamento exatamente nesse dia e horário."
+                else:
+                    remarcado, detalhe, agendamento_remarcado = api_atendimento_agenda.remarcar_agendamento_cliente(
+                        phone_number,
+                        encontrados[0]["id"],
+                        data_nova,
+                        hora_nova,
+                        tenant_id=tenant_id,
+                    )
+            else:
+                detalhe = (
+                    "Para remarcar, envie: *REMARCAR [nova data] [novo horário]*.\n"
+                    "Se tiver mais de um agendamento, envie: *REMARCAR [data atual] [horário atual] [nova data] [novo horário]*"
+                )
+
+            print(
+                f"[AgendamentoBot] Remarcação telefone={phone_number} "
+                f"comando={texto!r} sucesso={remarcado} detalhe={detalhe}"
+            )
+            if remarcado:
+                data_confirmacao = data_nova or ""
+                hora_confirmacao = hora_nova or ""
+                titulo_confirmacao = (agendamento_remarcado or {}).get("titulo") or "Atendimento"
+                resposta = (
+                    f"✅ Agendamento remarcado com sucesso!\n\n"
+                    f"Novo horário: *{data_confirmacao} às {hora_confirmacao}*\n"
+                    f"Serviço: *{titulo_confirmacao}*\n\n"
+                    "O horário anterior foi liberado e este novo horário foi reservado para você."
+                )
+                background_tasks.add_task(
+                    manager.broadcast,
+                    {
+                        "event": "appointment_rescheduled",
+                        "empresa_atendimento_id": tenant_id,
+                        "nome_cliente": customer_name,
+                        "telefone": phone_number,
+                        "servico": titulo_confirmacao,
+                        "data_hora": f"{data_confirmacao} {hora_confirmacao}",
+                        "acao": "remarcado",
+                    },
+                )
+            else:
+                resposta = "⚠️ " + detalhe
+            background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
+            return True
 
         gatilhos_menu = (
             "menu", "inicio", "início", "oi", "ola", "olá", "bom dia", "boa tarde",
@@ -2996,15 +3354,16 @@ def _handle_agendamento_bot_interaction(
                 f"Digite o *número* da opção desejada:\n\n"
                 f"1️⃣ - 📅 *Agendar um horário*\n"
                 f"2️⃣ - 💇‍♂️ *Ver serviços e valores*\n"
-                f"3️⃣ - 🔍 *Consultar meu agendamento*\n"
+                f"3️⃣ - 🔍 *Consultar, cancelar ou remarcar*\n"
                 f"4️⃣ - 📍 *Endereço e horários*\n"
                 f"5️⃣ - 👤 *Falar com a recepção*"
             )
-            background_tasks.add_task(send_whatsapp_text, phone_number, menu_msg, instance)
+            background_tasks.add_task(send_whatsapp_agenda_menu, phone_number, menu_msg, instance)
             return True
 
         if texto_lower in ("1", "agendar", "agendamento", "marcar", "marcar horario", "marcar horário"):
             horarios = api_atendimento_agenda.proximos_horarios_formatados(dias_desejados=3, tenant_id=tenant_id)
+            dias_interativos = api_atendimento_agenda.proximos_horarios_interativos(dias_desejados=3, tenant_id=tenant_id)
             agenda_msg = (
                 f"📅 *Próximos horários disponíveis em {nome_loja}:*\n\n"
                 f"{horarios}\n\n"
@@ -3014,15 +3373,15 @@ def _handle_agendamento_bot_interaction(
                 f"*AGENDAR 20/11 14:00 Corte*\n\n"
                 f"*(Ou digite 5 para falar com nossa recepção, ou 0 para voltar ao menu)*"
             )
-            background_tasks.add_task(send_whatsapp_text, phone_number, agenda_msg, instance)
+            background_tasks.add_task(send_whatsapp_agenda_slots, phone_number, agenda_msg, dias_interativos, instance)
             return True
 
-        if texto_lower.startswith("agendar"):
+        if comando_agenda:
             partes = texto.split()
             if len(partes) >= 3:
                 data_input = partes[1]
-                hora_input = partes[2]
-                servico_input = " ".join(partes[3:]) if len(partes) > 3 else "Atendimento"
+                hora_input = re.sub(r"[;,]+$", "", partes[2]).strip()
+                servico_input = " ".join(partes[3:]).strip(" ;,*_`") if len(partes) > 3 else "Atendimento"
                 sucesso, msg_resultado, dt_agendado = api_atendimento_agenda.agendar_horario_bot(
                     nome_cliente=customer_name,
                     telefone=phone_number,
@@ -3089,8 +3448,10 @@ def _handle_agendamento_bot_interaction(
                 resp = (
                     f"🔍 *Seu(s) agendamento(s) ativo(s):*\n\n"
                     f"{lista_str}\n\n"
+                    f"Para cancelar, envie *CANCELAR [data] [horário]*.\n"
+                    f"Para remarcar, envie *REMARCAR [data atual] [horário atual] [nova data] [novo horário]*.\n"
+                    f"Exemplo: *REMARCAR 19/11 19:30 20/11 09:45*\n\n"
                     f"📍 *Local:* {settings.get('endereco')}\n\n"
-                    f"Se precisar remarcar ou cancelar, digite *5* para falar com nossa recepção."
                 )
             else:
                 resp = (
@@ -3521,12 +3882,45 @@ async def _process_whatsapp_webhook_payload(
         if is_group and not customer_name:
             customer_name = get_whatsapp_group_name(phone_number, instance_from_payload) or "Grupo WhatsApp"
 
-        # Extrai o texto de acordo com o tipo da mensagem (Baileys/Evolution v2)
+        # Extrai o texto e metadados de acordo com o tipo da mensagem (Baileys/Evolution v2)
         msg_text = ""
+        is_forwarded_msg = False
+        link_preview_payload = None
+
+        # Detecta se a mensagem foi encaminhada (em grupos ou conversas normais)
+        context_info = (
+            message_obj.get("extendedTextMessage", {}).get("contextInfo")
+            or message_obj.get("imageMessage", {}).get("contextInfo")
+            or message_obj.get("videoMessage", {}).get("contextInfo")
+            or message_obj.get("audioMessage", {}).get("contextInfo")
+            or message_obj.get("documentMessage", {}).get("contextInfo")
+            or message_obj.get("contextInfo")
+            or data.get("contextInfo")
+            or {}
+        )
+        if bool(context_info.get("isForwarded") or (context_info.get("forwardingScore", 0) > 0)):
+            is_forwarded_msg = True
+
         if "conversation" in message_obj:
             msg_text = message_obj["conversation"]
         elif "extendedTextMessage" in message_obj:
-            msg_text = message_obj["extendedTextMessage"].get("text", "")
+            ext = message_obj["extendedTextMessage"] or {}
+            msg_text = ext.get("text", "")
+            ext_title = ext.get("title")
+            ext_desc = ext.get("description")
+            ext_url = ext.get("canonicalUrl") or ext.get("matchedText")
+            ext_thumb = ext.get("jpegThumbnail")
+            if ext_title or ext_desc or ext_url:
+                thumb_data = f"data:image/jpeg;base64,{ext_thumb}" if ext_thumb else None
+                try:
+                    link_preview_payload = json.dumps({
+                        "title": ext_title,
+                        "description": ext_desc,
+                        "url": ext_url,
+                        "image": thumb_data
+                    }, ensure_ascii=False)
+                except Exception:
+                    pass
         elif "albumMessage" in message_obj:
             album = message_obj.get("albumMessage") or {}
             caption = album.get("caption", "") if isinstance(album, dict) else ""
@@ -3554,21 +3948,90 @@ async def _process_whatsapp_webhook_payload(
         elif "locationMessage" in message_obj:
             msg_text = "[Localização]"
         elif "contactMessage" in message_obj:
-            msg_text = "[Contato]"
+            import re as _re
+            _contact = message_obj.get("contactMessage") or {}
+            _display_name = _contact.get("displayName", "")
+            _vcard = _contact.get("vcard", "")
+            _phone = ""
+            for _line in _vcard.splitlines():
+                if _re.match(r'^(?:[^:]*\.)?TEL(?:[;:]|$)', _line.strip(), _re.IGNORECASE):
+                    _waid = _re.search(r'waid=(\d+)', _line, _re.IGNORECASE)
+                    if _waid:
+                        _phone = _waid.group(1)
+                    else:
+                        _parts = _line.split(":")
+                        if len(_parts) > 1:
+                            _phone = _re.sub(r'\D', '', _parts[-1])
+                    if _phone:
+                        break
+            _contact_payload = json.dumps(
+                {"name": _display_name, "phone": _phone, "vcard": _vcard},
+                ensure_ascii=False
+            )
+            msg_text = f"[Contato:{_contact_payload}]"
         elif "reactionMessage" in message_obj:
             # Reações não criam chamado
             print(f"[Webhook] Reação ignorada de {phone_number}")
             continue
+        elif "secretEncryptedMessage" in message_obj:
+            # Pacote de controle criptografado do WhatsApp (edição de mensagem ou troca de chaves).
+            # Não contém texto legível e não deve gerar mensagem fantasma no chat.
+            print(f"[Webhook] Pacote secretEncryptedMessage ignorado de {phone_number}")
+            continue
+        elif "senderKeyDistributionMessage" in message_obj:
+            # Distribuição interna de chaves de grupo/dispositivo do WhatsApp
+            print(f"[Webhook] Pacote senderKeyDistributionMessage ignorado de {phone_number}")
+            continue
+        elif "placeholderMessage" in message_obj:
+            # Placeholder interno aguardando entrega ou decriptação
+            print(f"[Webhook] Pacote placeholderMessage ignorado de {phone_number}")
+            continue
+        elif "protocolMessage" in message_obj:
+            proto = message_obj.get("protocolMessage") or {}
+            # Se for edição com texto decriptado pela Evolution/Baileys
+            edited_node = proto.get("editedMessage")
+            target_key = proto.get("key") or {}
+            target_msg_id = target_key.get("id")
+            if edited_node and target_msg_id:
+                unwrapped_edited = _unwrap_whatsapp_message(edited_node)
+                new_text = _extract_whatsapp_text(unwrapped_edited)
+                if new_text:
+                    with Session(engine) as session:
+                        target = session.exec(
+                            select(ChamadoInteracao).where(
+                                ChamadoInteracao.whatsapp_message_id == target_msg_id
+                            )
+                        ).first()
+                        if target:
+                            target.mensagem = new_text
+                            session.add(target)
+                            session.commit()
+                            print(f"[Webhook] Mensagem #{target.id} atualizada por edição para: '{new_text}'")
+                            background_tasks.add_task(
+                                manager.broadcast,
+                                {
+                                    "event": "message_edited",
+                                    "chamado_id": target.chamado_id,
+                                    "message_id": target.id,
+                                    "new_text": new_text,
+                                }
+                            )
+                    continue
+            print(f"[Webhook] Pacote protocolMessage ignorado de {phone_number}")
+            continue
         else:
-            # Tipo desconhecido — loga para diagnóstico mas cria registro
-            print(f"[Webhook] Tipo de mensagem desconhecido: {list(message_obj.keys())}")
-            msg_text = _extract_whatsapp_text(message_obj) or "[Mensagem recebida]"
+            # Tipo alternativo ou desconhecido — tenta extrair texto
+            msg_text = _extract_whatsapp_text(message_obj)
+            if not msg_text or not msg_text.strip():
+                print(f"[Webhook] Pacote ignorado sem texto legível: {list(message_obj.keys())}")
+                continue
 
         if not customer_name:
             customer_name = phone_number
 
-        if not msg_text:
-            msg_text = "[Mensagem recebida]"
+        if not msg_text or not msg_text.strip():
+            print(f"[Webhook] Mensagem vazia ignorada de {phone_number}")
+            continue
 
         print(f"[Webhook] Processando: {customer_name} ({phone_number}) -> '{msg_text}'")
 
@@ -3659,7 +4122,9 @@ async def _process_whatsapp_webhook_payload(
                     whatsapp_message_id=key.get("id"),
                     whatsapp_remote_jid=str(remote_jid),
                     whatsapp_participant=str(key.get("senderPn") or key.get("phoneNumber") or key.get("participant") or data.get("senderPn") or data.get("phoneNumber") or data.get("participant") or "") or None,
-                    data_hora=message_received_at
+                    data_hora=message_received_at,
+                    is_forwarded=is_forwarded_msg,
+                    link_preview=link_preview_payload
                 )
                 session.add(interacao)
 
@@ -3689,6 +4154,8 @@ async def _process_whatsapp_webhook_payload(
                             "empresa_atendimento_id": chamado.empresa_atendimento_id,
                             "usuario": customer_name,
                             "mensagem": msg_text,
+                            "is_forwarded": is_forwarded_msg,
+                            "link_preview": link_preview_payload,
                             "data_hora": _display_datetime(interacao.data_hora).strftime("%d/%m/%Y %H:%M:%S")
                         }
                     )
@@ -3738,7 +4205,9 @@ async def _process_whatsapp_webhook_payload(
                     whatsapp_message_id=key.get("id"),
                     whatsapp_remote_jid=str(remote_jid),
                     whatsapp_participant=str(key.get("senderPn") or key.get("phoneNumber") or key.get("participant") or data.get("senderPn") or data.get("phoneNumber") or data.get("participant") or "") or None,
-                    data_hora=message_received_at
+                    data_hora=message_received_at,
+                    is_forwarded=is_forwarded_msg,
+                    link_preview=link_preview_payload
                 )
                 session.add(interacao)
                 session.commit()
@@ -3754,6 +4223,8 @@ async def _process_whatsapp_webhook_payload(
                             "empresa_atendimento_id": chamado.empresa_atendimento_id,
                             "usuario": customer_name,
                             "mensagem": msg_text,
+                            "is_forwarded": is_forwarded_msg,
+                            "link_preview": link_preview_payload,
                             "prioridade": chamado.prioridade,
                             "data_hora": _display_datetime(chamado.data_abertura).strftime("%d/%m/%Y %H:%M:%S")
                         }

@@ -82,8 +82,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      evolution-api:
-        condition: service_healthy
 
   caddy:
     image: caddy:2-alpine
@@ -116,6 +114,7 @@ services:
       - SMTP_FROM=${SMTP_FROM:-}
     volumes:
       - ./backend:/app
+      - ./public_html:/app/public_html
     depends_on:
       db:
         condition: service_healthy

@@ -6,6 +6,7 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 from fastapi import FastAPI, Header, HTTPException, Request, BackgroundTasks, Form, UploadFile, File
 from fastapi.encoders import jsonable_encoder
@@ -211,6 +212,7 @@ def ensure_schema_compatibility():
         "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS empresa_logo_url VARCHAR(500)",
         "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS foto_perfil_url VARCHAR(500)",
         "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS last_seen TIMESTAMP NULL",
+        "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS last_login TIMESTAMP NULL",
         "ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS usuarios_role_check",
         "ALTER TABLE usuarios ADD CONSTRAINT usuarios_role_check CHECK (role IN ('admin', 'operator', 'estudante', 'gestor', 'gerente', 'supervisor', 'recepcao', 'recepcionista', 'cliente_atendimento'))",
         "ALTER TABLE impressoras ADD COLUMN IF NOT EXISTS localizacao VARCHAR(120)",
@@ -272,6 +274,8 @@ def ensure_schema_compatibility():
         "CREATE INDEX IF NOT EXISTS ix_estudos_recuperacao_email ON estudos_recuperacao_codigos (lower(email), usado)",
         "ALTER TABLE chamados ADD COLUMN IF NOT EXISTS visivel_suporte BOOLEAN DEFAULT TRUE",
         "ALTER TABLE chamados_interacoes ADD COLUMN IF NOT EXISTS whatsapp_status VARCHAR(20) DEFAULT 'sent'",
+        "ALTER TABLE chamados_interacoes ADD COLUMN IF NOT EXISTS is_forwarded BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE chamados_interacoes ADD COLUMN IF NOT EXISTS link_preview TEXT NULL",
         "ALTER TABLE empresas_atendimento ADD COLUMN IF NOT EXISTS limite_usuarios_custom INTEGER",
         "ALTER TABLE empresas_atendimento ADD COLUMN IF NOT EXISTS limite_instancias_whatsapp_custom INTEGER",
         "ALTER TABLE empresas_atendimento ADD COLUMN IF NOT EXISTS logo_url VARCHAR(500)",
@@ -2202,7 +2206,15 @@ async def estudos_admin(request: Request, mensagem: str = None, erro: bool = Fal
         agora_local = datetime.now()
         agora_utc = datetime.now(timezone.utc)
         online_ids = set()
+        horarios_entrada = {}
         for usuario in usuarios:
+            momento_login = usuario.last_login or usuario.last_seen
+            if momento_login:
+                if momento_login.tzinfo is None:
+                    momento_login = momento_login.replace(tzinfo=timezone.utc)
+                horarios_entrada[usuario.id] = momento_login.astimezone(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y às %H:%M")
+            else:
+                horarios_entrada[usuario.id] = "Ainda não entrou"
             if api_auth._is_account_status_denied(usuario) or not usuario.last_seen:
                 continue
             ultimo_acesso = usuario.last_seen
@@ -2212,7 +2224,7 @@ async def estudos_admin(request: Request, mensagem: str = None, erro: bool = Fal
                 esta_online = ultimo_acesso >= agora_utc - timedelta(minutes=2)
             if esta_online:
                 online_ids.add(usuario.id)
-    return templates.TemplateResponse(request=request, name="estudos_admin.html", context={"config": APP_CONFIG, "usuarios": usuarios, "online_ids": online_ids, "mensagem": mensagem, "erro": erro, "estudos_logo_url": _get_study_logo_url()})
+    return templates.TemplateResponse(request=request, name="estudos_admin.html", context={"config": APP_CONFIG, "usuarios": usuarios, "online_ids": online_ids, "horarios_entrada": horarios_entrada, "mensagem": mensagem, "erro": erro, "estudos_logo_url": _get_study_logo_url()})
 
 
 @app.post("/estudos/admin/logo")
@@ -2458,10 +2470,9 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
             and (not filtro_data_fim or registro.data_estudo <= filtro_data_fim)
         ]
     else:
-        registros_historico_completo = [
-            registro for registro in registros
-            if registro.data_estudo == hoje
-        ]
+        # Não renderiza todos os cards na abertura. O histórico é carregado
+        # somente quando o usuário escolhe uma matéria ou informa um período.
+        registros_historico_completo = []
     # Mantém a página leve na abertura. Ao pesquisar matéria ou período,
     # todos os resultados correspondentes continuam sendo exibidos.
     limite_historico = 120
@@ -3294,10 +3305,16 @@ async def save_estudos(
             sessao.data_estudo = datetime.strptime(data_estudo, "%Y-%m-%d").date()
             sessao.horario_inicio = horario_inicio or None
             sessao.horario_fim = horario_fim or None
-            sessao.tipo_registro = "simulado" if tipo_registro == "simulado" else "estudo"
+            # O nome do simulado também é um indicador confiável do tipo.
+            # Isso evita que um rascunho restaurado com o select ainda em
+            # "estudo" descarte o nome e grave o registro como "Geral".
+            nome_simulado_limpo = (nome_simulado or "").strip()
+            sessao.tipo_registro = "simulado" if tipo_registro == "simulado" or nome_simulado_limpo else "estudo"
             assunto_limpo = (assunto or "").strip()
-            sessao.assunto = assunto_limpo or ("Geral" if sessao.tipo_registro == "simulado" else "Estudo")
-            sessao.nome_simulado = (nome_simulado.strip() or None) if sessao.tipo_registro == "simulado" else None
+            if sessao.tipo_registro == "simulado" and assunto_limpo.casefold() in {"", "geral", "estudo"}:
+                assunto_limpo = "Simulados"
+            sessao.assunto = assunto_limpo or ("Simulados" if sessao.tipo_registro == "simulado" else "Estudo")
+            sessao.nome_simulado = (nome_simulado_limpo or None) if sessao.tipo_registro == "simulado" else None
             questoes = max(0, quantidade_questoes)
             acertos = min(max(0, total_acertos), questoes)
             erros = max(0, total_erros)
@@ -3753,10 +3770,11 @@ async def view_estudos_login(request: Request):
 @app.get("/atendimento/login", response_class=HTMLResponse)
 async def view_atendimento_login(request: Request):
     desktop_mode = request.query_params.get("desktop") == "1" or request.cookies.get("central_atendimento_tauri") == "1"
+    login_config = load_app_config()
     return templates.TemplateResponse(
         request=request,
         name="atendimento_login.html",
-        context={"config": APP_CONFIG, "desktop_mode": desktop_mode}
+        context={"config": login_config, "desktop_mode": desktop_mode}
     )
 
 def _can_access_atendimento(request: Request) -> bool:
@@ -3815,6 +3833,21 @@ async def view_central_atendimento(request: Request):
                 config = dict(config)
                 config["APP_NAME"] = cliente.empresa_nome or cliente.nome or config.get("APP_NAME", "Central de Atendimento")
                 config["APP_LOGO_URL"] = cliente.empresa_logo_url or ""
+            # A identificação editada na Central fica na empresa vinculada
+            # ao usuário. Prioriza essa fonte para refletir o novo upload.
+            try:
+                tenant_ctx = resolve_context(request)
+                if tenant_ctx.tenant_id is not None:
+                    with Session(engine) as session:
+                        company = session.exec(text("""
+                            SELECT nome, logo_url FROM empresas_atendimento
+                            WHERE id = :tenant_id
+                        """).bindparams(tenant_id=tenant_ctx.tenant_id)).first()
+                    if company:
+                        config["APP_NAME"] = company[0] or config.get("APP_NAME", "Central de Atendimento")
+                        config["APP_LOGO_URL"] = company[1] or config.get("APP_LOGO_URL", "")
+            except Exception as exc:
+                logger.warning("Não foi possível carregar a identificação da empresa: %s", exc)
         except Exception as exc:
             print(f"[CENTRAL] Não foi possível carregar a marca do cliente: {exc}")
     if not config.get("MODULO_ATENDIMENTO", False):
@@ -4062,6 +4095,19 @@ async def view_whatsapp_config(request: Request):
     config = load_app_config()
     with Session(engine) as session:
         current_user = session.get(Usuario, int(user_id))
+    profile_photo_url = current_user.foto_perfil_url if current_user else ""
+    if user_role == "cliente_atendimento" and tenant_admin_identity:
+        try:
+            tenant_ctx = resolve_context(request)
+            with Session(engine) as session:
+                company = session.exec(text("""
+                    SELECT logo_url FROM empresas_atendimento
+                    WHERE id = :tenant_id
+                """).bindparams(tenant_id=tenant_ctx.tenant_id)).first()
+            if company and company[0]:
+                profile_photo_url = company[0]
+        except Exception as exc:
+            logger.warning("Não foi possível carregar a foto da empresa: %s", exc)
     return templates.TemplateResponse(
         request=request,
         name="whatsapp_config.html",
@@ -4073,7 +4119,7 @@ async def view_whatsapp_config(request: Request):
             "desktop_mode": desktop_mode,
             "can_edit_identity": user_role in allowed_roles or tenant_admin_identity,
             "profile_name": (current_user.nome or current_user.username) if current_user else "",
-            "profile_photo_url": current_user.foto_perfil_url if current_user else "",
+            "profile_photo_url": profile_photo_url,
         }
     )
 
