@@ -122,6 +122,29 @@
         transition: transform .18s ease, filter .18s ease;
     }
     .media-image-trigger:hover img { transform: scale(1.01); filter: brightness(1.08); }
+    .media-image-trigger[aria-label="Ampliar sticker"],
+    .media-image-trigger[aria-label="Ampliar sticker"] img {
+        max-width: 160px;
+        max-height: 160px;
+    }
+    .media-image-trigger[aria-label="Ampliar sticker"] {
+        margin-inline: auto;
+    }
+    .media-video-trigger {
+        display: block;
+        width: min(100%, 280px);
+        cursor: zoom-in;
+        position: relative;
+    }
+    .media-video-trigger video {
+        display: block;
+        width: min(100%, 280px);
+        max-height: 280px;
+        border-radius: .75rem;
+        background: #0b141a;
+        object-fit: contain;
+    }
+    .media-video-trigger:hover video { filter: brightness(1.08); }
     .wa-document-card { box-sizing: border-box; display: flex; align-items: center; gap: .7rem; width: min(100%, 340px); min-width: 0; padding: .55rem; border-radius: .7rem; background: rgba(255,255,255,.94); color: #17212b; text-decoration: none; transition: background .15s ease; }
     .wa-document-card:hover { background: #fff; }
     .wa-document-icon { display: flex; flex: 0 0 2.5rem; height: 2.9rem; align-items: center; justify-content: center; border-radius: .4rem; background: #dc3545; color: #fff; font-size: .58rem; font-weight: 900; }
@@ -288,6 +311,30 @@
     .media-album .bubble.has-image .media-image-trigger img {
         width: 100%;
         max-height: 120px;
+    }
+    /* Imagens recebidas ficam compactas no histórico; o clique continua abrindo a imagem completa. */
+    .bubble.has-image .media-image-trigger img {
+        max-width: 220px !important;
+        max-height: 150px !important;
+        object-fit: contain;
+    }
+    .media-album {
+        width: min(100%, 300px);
+        max-height: 180px;
+    }
+    .media-album > .message-row {
+        max-height: 140px;
+    }
+    .media-album .bubble.has-image .media-image-trigger,
+    .media-album .bubble.has-image .media-image-trigger img {
+        max-height: 140px !important;
+    }
+    /* Miniatura compacta para imagens recebidas em grupos; o clique abre a original. */
+    .media-album .bubble.has-image .media-image-trigger img {
+        width: 100% !important;
+        height: 115px !important;
+        max-height: 115px !important;
+        object-fit: contain !important;
     }
     @media (max-width: 640px) {
         .media-album { width: min(100%, 300px); }
@@ -710,7 +757,7 @@
     body.desktop-focus .atend-container.sidebar-collapsed { grid-template-columns: 112px minmax(0, 1fr) 270px; }
     body.desktop-focus .col-sidebar { display: flex !important; position: relative; width: auto; height: 100%; }
     body.desktop-focus .col-actions { display: none !important; }
-    body.desktop-focus .col-agenda { display: flex !important; grid-column: 3; }
+    body.desktop-focus:not(.desktop-agenda-hidden) .col-agenda { display: flex !important; grid-column: 3; }
     body.desktop-focus .mobile-transfer-panel { display: none !important; }
     body.desktop-focus .col-chat { min-width: 0; grid-column: 2; }
     body.desktop-focus .desktop-details-button { display: none !important; }
@@ -1255,6 +1302,7 @@
     <button type="button" id="image-preview-close" class="absolute right-5 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-2xl text-white hover:bg-white/20" aria-label="Fechar visualização">×</button>
     <button type="button" id="image-preview-prev" class="absolute left-4 top-1/2 z-10 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-3xl text-white hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-30" aria-label="Imagem anterior">‹</button>
     <img id="image-preview-content" src="" alt="Imagem ampliada" class="rounded-xl shadow-2xl">
+    <video id="video-preview-content" class="hidden max-h-[85vh] max-w-[90vw] rounded-xl shadow-2xl" controls autoplay playsinline></video>
     <button type="button" id="image-preview-next" class="absolute right-4 top-1/2 z-10 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-3xl text-white hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-30" aria-label="Próxima imagem">›</button>
     <span id="image-preview-counter" class="absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full bg-black/50 px-3 py-1 text-sm font-semibold text-white"></span>
 </div>
@@ -1286,12 +1334,13 @@
             const link = event.target.closest?.('a[href]');
             if (!link) return;
             const target = new URL(link.href, window.location.href);
-            const allowed = target.origin === window.location.origin && (
+            const allowed = target.protocol === 'blob:' || (target.origin === window.location.origin && (
                 target.pathname === '/central-atendimento' ||
                 target.pathname === '/central-atendimento/agendamentos' ||
                 target.pathname.startsWith('/api/whatsapp/') ||
-                target.pathname.startsWith('/uploads/')
-            );
+                target.pathname.startsWith('/uploads/') ||
+                (link.hasAttribute('download') && (target.pathname.startsWith('/static/updates/') || target.pathname.startsWith('/static/downloads/')))
+            ));
             if (!allowed) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1309,6 +1358,7 @@
     const canManageAgenda = {{ 'true' if can_manage_agenda|default(false) else 'false' }};
     if (!agendaEnabled && !canManageAgenda) {
         document.querySelectorAll('a[href*="/central-atendimento/agendamentos"], button[onclick*="/central-atendimento/agendamentos"]').forEach((element) => element.remove());
+        document.body.classList.add('desktop-agenda-hidden');
     }
 
     // Mantém as ações no mesmo cabeçalho do atendimento sem duplicar IDs.
@@ -1370,6 +1420,8 @@
     let messageHistoryLoadToken = 0;
     let messageHistoryHasMore = false;
     let messageHistoryLoading = false;
+    let messageHistoryRetryTimer = null;
+    let messageHistoryRetryAttempt = 0;
     let activeMessagesPollPromise = null;
     let activeMessagesRefreshTimer = null;
     let typingTimer = null;
@@ -1502,14 +1554,30 @@
     function renderImagePreview() {
         const modal = document.getElementById('image-preview-modal');
         const image = document.getElementById('image-preview-content');
+        const video = document.getElementById('video-preview-content');
         const previous = document.getElementById('image-preview-prev');
         const next = document.getElementById('image-preview-next');
         const counter = document.getElementById('image-preview-counter');
         const item = imagePreviewItems[imagePreviewIndex];
         if (!modal || !image || !item) return;
 
-        image.src = item.dataset.imageUrl || item.href;
-        image.alt = item.querySelector('img')?.alt || 'Imagem ampliada';
+        const isVideo = item.dataset.mediaType === 'video';
+        if (isVideo) {
+            image?.classList.add('hidden');
+            video?.classList.remove('hidden');
+            if (video) {
+                video.src = item.dataset.videoUrl || item.href;
+                video.load();
+                video.play().catch(() => {});
+            }
+        } else {
+            video?.pause();
+            video?.classList.add('hidden');
+            video?.removeAttribute('src');
+            image?.classList.remove('hidden');
+            image.src = item.dataset.imageUrl || item.href;
+            image.alt = item.querySelector('img')?.alt || 'Imagem ampliada';
+        }
         const hasMultipleImages = imagePreviewItems.length > 1;
         previous?.classList.toggle('hidden', !hasMultipleImages);
         next?.classList.toggle('hidden', !hasMultipleImages);
@@ -1526,7 +1594,7 @@
     function openImagePreview(trigger) {
         const timeline = document.getElementById('chat-timeline');
         if (!timeline || !trigger) return;
-        imagePreviewItems = Array.from(timeline.querySelectorAll('.media-image-trigger'));
+        imagePreviewItems = Array.from(timeline.querySelectorAll('.media-image-trigger, .media-video-trigger'));
         imagePreviewIndex = imagePreviewItems.indexOf(trigger);
         if (imagePreviewIndex < 0) return;
         renderImagePreview();
@@ -1542,8 +1610,13 @@
     function closeImagePreview() {
         const modal = document.getElementById('image-preview-modal');
         const image = document.getElementById('image-preview-content');
+        const video = document.getElementById('video-preview-content');
         modal?.classList.remove('is-open');
         image?.removeAttribute('src');
+        video?.pause();
+        video?.removeAttribute('src');
+        video?.classList.add('hidden');
+        image?.classList.remove('hidden');
         imagePreviewItems = [];
         imagePreviewIndex = -1;
         document.body.classList.remove('overflow-hidden');
@@ -1641,7 +1714,7 @@
     }
 
     document.addEventListener('click', (event) => {
-        const trigger = event.target.closest?.('.media-image-trigger');
+        const trigger = event.target.closest?.('.media-image-trigger, .media-video-trigger');
         if (trigger) {
             event.preventDefault();
             event.stopPropagation();
@@ -3171,10 +3244,15 @@
                 credentials: 'include',
                 cache: 'no-store',
                 headers: { 'Accept': 'application/json' }
-            });
+            }, 30000);
             if (!res.ok) throw new Error(`Falha ao carregar histórico (${res.status})`);
             const payload = await res.json();
             if (loadToken !== messageHistoryLoadToken || !sameTicket(ticketId, activeTicketId)) return;
+            if (messageHistoryRetryTimer) {
+                clearTimeout(messageHistoryRetryTimer);
+                messageHistoryRetryTimer = null;
+            }
+            messageHistoryRetryAttempt = 0;
             const messages = Array.isArray(payload) ? payload : (payload.messages || []);
             messageHistoryHasMore = !Array.isArray(payload) && payload.has_more === true;
             
@@ -3203,6 +3281,14 @@
         } catch(e) {
             if (loadToken !== messageHistoryLoadToken) return;
             console.error("Erro ao carregar mensagens:", e);
+            if (!messageHistoryRetryTimer && !sessionExpired && sameTicket(ticketId, activeTicketId)) {
+                const retryDelay = Math.min(1000 * (2 ** messageHistoryRetryAttempt), 10000);
+                messageHistoryRetryAttempt = Math.min(messageHistoryRetryAttempt + 1, 4);
+                messageHistoryRetryTimer = setTimeout(() => {
+                    messageHistoryRetryTimer = null;
+                    if (sameTicket(ticketId, activeTicketId) && !sessionExpired) loadMessages(ticketId);
+                }, retryDelay);
+            }
             const timeline = document.getElementById('chat-timeline');
             if (timeline && sameTicket(ticketId, activeTicketId)) {
                 timeline.innerHTML = '<div class="flex h-full items-center justify-center p-6 text-center text-xs text-amber-300">Não foi possível carregar as mensagens. Tentando novamente...</div>';
@@ -3391,7 +3477,7 @@
             } else if (media.type === 'sticker') {
                 formattedMsg = `<div class="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-400">🙂 Sticker ${direction}</div><a href="${escapeHtml(media.url)}" class="media-image-trigger" data-image-url="${escapeHtml(media.url)}" aria-label="Ampliar sticker"><img src="${escapeHtml(media.url)}" class="max-w-[220px] rounded-xl object-contain" alt="Sticker ${direction}">${caption}</a>`;
             } else if (media.type === 'video') {
-                formattedMsg = `<div class="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-400">🎥 Vídeo ${direction}</div><video controls preload="auto" src="${media.url}" class="max-h-64 max-w-full rounded-xl"></video>${caption}`;
+                formattedMsg = `<div class="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-400">🎥 Vídeo ${direction}</div><a href="${escapeHtml(media.url)}" class="media-video-trigger" data-video-url="${escapeHtml(media.url)}" data-media-type="video" aria-label="Ampliar vídeo"><video muted preload="metadata" src="${media.url}" class="max-h-64 max-w-full rounded-xl" onloadeddata="onTimelineMediaLoaded(this)" onerror="onTimelineMediaLoaded(this)"></video></a>${caption}`;
             } else if (media.type === 'audio') {
                 formattedMsg = `<div class="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-400">🎧 Áudio ${direction}</div><audio controls preload="auto" class="max-w-full"><source src="${media.url}" type="${media.mime || 'audio/ogg'}">Seu navegador não conseguiu reproduzir este áudio.</audio>${caption}`;
             } else if (media.type === 'document') {
@@ -5094,6 +5180,7 @@
     function renderDesktopAgenda(data) {
         desktopAgendaDays = data.days || [];
         document.body.classList.toggle('desktop-agenda-hidden', data.enabled === false);
+        if (data.enabled === false) return;
         const status = document.getElementById('desktop-agenda-status');
         status.textContent = data.enabled ? 'Agenda ativada' : 'Agenda desativada — horários apenas para consulta';
         status.className = data.enabled
@@ -5212,7 +5299,7 @@
 
     // Inicialização
     document.addEventListener('DOMContentLoaded', () => {
-        if (document.body.classList.contains('desktop-focus')) {
+        if (document.body.classList.contains('desktop-focus') && agendaEnabled) {
             loadDesktopAgenda().catch((error) => showDesktopAgendaError(error.message));
             setInterval(() => loadDesktopAgenda().catch((error) => showDesktopAgendaError(error.message)), 60000);
             document.addEventListener('visibilitychange', () => {

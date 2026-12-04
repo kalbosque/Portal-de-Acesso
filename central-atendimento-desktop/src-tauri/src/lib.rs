@@ -1,5 +1,7 @@
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
+use std::sync::Mutex;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -68,7 +70,7 @@ fn trigger_message_alert(app: tauri::AppHandle, sender: String, preview: String)
     } else {
         preview.chars().take(240).collect::<String>()
     };
-    let app_title = "Central de Atendimento v0.1.9";
+    let app_title = concat!("Central de Atendimento v", env!("CARGO_PKG_VERSION"));
 
     // Pisca a barra de tarefas sem forçar foco excessivo (reduz o impacto visual e o lag).
     if let Some(window) = app.get_webview_window("main") {
@@ -107,7 +109,55 @@ fn request_native_notification_permission(app: tauri::AppHandle) -> Result<Strin
 
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
+    app.restart();
+}
+
+struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
+
+#[tauri::command]
+async fn fetch_update(
+    app: tauri::AppHandle,
+    pending_update: tauri::State<'_, PendingUpdate>,
+) -> Result<Option<String>, String> {
+    let updater = app.updater().map_err(|error| error.to_string())?;
+    let update = updater.check().await.map_err(|error| error.to_string())?;
+    let version = update.as_ref().map(|item| item.version.clone());
+    *pending_update.0.lock().map_err(|error| error.to_string())? = update;
+    Ok(version)
+}
+
+#[tauri::command]
+async fn install_update(
+    app: tauri::AppHandle,
+    pending_update: tauri::State<'_, PendingUpdate>,
+) -> Result<(), String> {
+    let cached_update = pending_update
+        .0
+        .lock()
+        .map_err(|error| error.to_string())?
+        .take();
+    let update = match cached_update {
+        Some(update) => update,
+        None => {
+            let updater = app.updater().map_err(|error| error.to_string())?;
+            updater
+                .check()
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "Nenhuma atualização disponível.".to_string())?
+        }
+    };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+    // O instalador NSIS precisa que o processo atual seja encerrado para
+    // substituir o executável. O plugin já deixa o instalador preparado;
+    // sair aqui permite que ele finalize a instalação sem o executável ficar
+    // bloqueado e o próprio instalador relança a aplicação.
     app.exit(0);
+    #[allow(unreachable_code)]
+    Ok(())
 }
 
 
@@ -116,6 +166,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             #[cfg(windows)]
             if register_windows_notification_identity() {
@@ -128,12 +179,15 @@ pub fn run() {
                     eprintln!("Falha ao enviar notificacao inicial: {error}");
                 }
             }
+            app.manage(PendingUpdate(Mutex::new(None)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             trigger_message_alert,
             request_native_notification_permission,
-            exit_app
+            exit_app,
+            fetch_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar a Central de Atendimento");

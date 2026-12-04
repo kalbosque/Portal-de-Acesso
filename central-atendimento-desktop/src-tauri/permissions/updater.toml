@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-fetch-update"
+description = "Permite verificar se há nova versão disponível do aplicativo."
+commands.allow = ["fetch_update"]
+
+[[permission]]
+identifier = "allow-install-update"
+description = "Permite baixar e instalar uma atualização disponível do aplicativo."
+commands.allow = ["install_update"]

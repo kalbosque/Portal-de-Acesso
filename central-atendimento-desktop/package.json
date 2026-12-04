@@ -1,6 +1,6 @@
 {
   "name": "central-atendimento-desktop",
-  "version": "0.1.0",
+  "version": "0.1.25",
   "private": true,
   "scripts": {
     "tauri": "tauri",
@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.8.0"
+  },
+  "dependencies": {
+    "@tauri-apps/plugin-updater": "^2.12.0"
   }
 }

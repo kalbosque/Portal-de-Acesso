@@ -3767,14 +3767,25 @@ async def view_estudos_login(request: Request):
         context={"config": APP_CONFIG, "estudos_logo_url": _get_study_logo_url()},
     )
 
+DESKTOP_MIN_VERSION = (0, 1, 24)
+
+def _desktop_version_tuple(value: str):
+    try:
+        parts = tuple(int(part) for part in (value or "").strip().lstrip("v").split(".")[:3])
+        return parts if len(parts) == 3 else (0, 0, 0)
+    except (TypeError, ValueError):
+        return (0, 0, 0)
+
 @app.get("/atendimento/login", response_class=HTMLResponse)
 async def view_atendimento_login(request: Request):
     desktop_mode = request.query_params.get("desktop") == "1" or request.cookies.get("central_atendimento_tauri") == "1"
+    desktop_version = request.query_params.get("desktop_version", "")
+    desktop_update_required = desktop_mode and _desktop_version_tuple(desktop_version) < DESKTOP_MIN_VERSION
     login_config = load_app_config()
     return templates.TemplateResponse(
         request=request,
         name="atendimento_login.html",
-        context={"config": login_config, "desktop_mode": desktop_mode}
+        context={"config": login_config, "desktop_mode": desktop_mode, "desktop_update_required": desktop_update_required}
     )
 
 def _can_access_atendimento(request: Request) -> bool:
