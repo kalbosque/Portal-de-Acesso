@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Central de Atendimento v0.1.25</title>
+  <title>Central de Atendimento v0.1.27</title>
   <style>
     :root{color-scheme:dark;--green:#10b981;--mint:#6ee7b7;--text:#f8fafc;--muted:#aab7c9;--line:rgba(190,220,230,.28)}
     *{box-sizing:border-box}
@@ -27,21 +27,24 @@
   </style>
 </head>
 <body>
-<header class="titlebar" data-tauri-drag-region><div class="titlebar-left" data-tauri-drag-region><svg class="titlebar-icon" viewBox="0 0 24 64" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Central de Atendimento v0.1.25</span></div><nav class="window-controls" aria-label="Controles da janela"><button class="window-control" data-window="minimize" title="Minimizar">−</button><button class="window-control" data-window="maximize" title="Maximizar">□</button><button class="window-control close" data-window="close" title="Fechar">×</button></nav></header>
+<header class="titlebar" data-tauri-drag-region><div class="titlebar-left" data-tauri-drag-region><svg class="titlebar-icon" viewBox="0 0 24 64" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Central de Atendimento v0.1.27</span></div><nav class="window-controls" aria-label="Controles da janela"><button class="window-control" data-window="minimize" title="Minimizar">−</button><button class="window-control" data-window="maximize" title="Maximizar">□</button><button class="window-control close" data-window="close" title="Fechar">×</button></nav></header>
   <div class="update-banner" id="update-banner" role="status" aria-live="polite"><span>Nova versão <strong id="update-version"></strong> disponível. Atualize para continuar.</span><span class="update-actions"><button type="button" id="update-now">Atualizar agora</button></span></div>
   <main class="stage"><div class="ambient one"></div><div class="ambient two"></div><div class="ambient three"></div><div class="node one"><span class="node-dot"></span><div class="node-lines"><span class="node-line" style="width:105px"></span><span class="node-line" style="width:68px"></span></div></div><div class="node two"><span class="node-dot" style="background:#7b7df2;box-shadow:0 0 12px #7b7df2"></span><div class="node-lines"><span class="node-line" style="width:93px"></span><span class="node-line" style="width:57px"></span></div></div><div class="node three"><span class="node-dot"></span><div class="node-lines"><span class="node-line" style="width:96px"></span><span class="node-line" style="width:61px"></span></div></div>
     <section class="card" aria-labelledby="title"><div class="logo" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="#74f1ca" stroke-width="3"><path d="M11 34a21 21 0 0 1 42 0v7a5 5 0 0 1-5 5h-5V29h10M11 34v7a5 5 0 0 0 5 5h5V29H11"/><path d="M22 45c2 5 7 8 14 8h4"/><circle cx="32" cy="34" r="13"/><path d="M26 29c1 7 5 11 11 12l3-3M26 29l3 3"/></svg></div><h1 id="title">Login Central de Atendimento</h1><p class="subtitle">Entre com usuário e senha para acessar o atendimento WhatsApp.</p>
       <form class="form" id="login-form"><div class="field"><label for="username">USUÁRIO OU E-MAIL</label><input class="input" id="username" name="username" type="text" placeholder="Digite seu usuário ou e-mail" autocomplete="username" required></div><div class="field"><label for="password">SENHA</label><div class="input-wrap"><input class="input password" id="password" name="password" type="password" placeholder="••••••••" autocomplete="current-password" required><button class="toggle" id="toggle-password" type="button" aria-label="Mostrar senha"><svg id="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg></button></div></div><div class="message" id="message" aria-live="polite"></div><button class="submit" type="submit">ACESSAR ATENDIMENTO</button></form><p class="back">Voltar ao portal geral? <a id="portal-link" href="https://portaldoacessos.taildbf5af.ts.net:8443/atendimento/login?desktop=1">Clique aqui</a></p></section>
   </main>
   <script>
-    const portalUrl='https://portaldoacessos.taildbf5af.ts.net:8443/atendimento/login?desktop=1&desktop_version=0.1.25';
+    const portalUrl='https://portaldoacessos.taildbf5af.ts.net:8443/atendimento/login?desktop=1&desktop_version=0.1.27';
     document.querySelector('.titlebar-icon')?.setAttribute('viewBox','0 0 24 24');
     const form=document.getElementById('login-form'), password=document.getElementById('password'), message=document.getElementById('message');
     const updateBanner=document.getElementById('update-banner'), updateVersion=document.getElementById('update-version'), updateNow=document.getElementById('update-now');
     const hasTauriInvoke=()=>Boolean(window.__TAURI__?.core?.invoke||window.__TAURI_INTERNALS__?.invoke);
     const invokeTauri=(command,args)=>window.__TAURI__?.core?.invoke?window.__TAURI__.core.invoke(command,args):window.__TAURI_INTERNALS__.invoke(command,args);
-    document.getElementById('toggle-password').addEventListener('click',()=>{const visible=password.type==='text';password.type=visible?'password':'text';document.getElementById('toggle-password').setAttribute('aria-label',visible?'Mostrar senha':'Ocultar senha')});
-    form.addEventListener('submit',event=>{event.preventDefault();message.textContent='';window.location.href=portalUrl});
+    // A autenticação acontece no portal oficial. A tela Tauri não coleta credenciais
+    // para evitar que o usuário precise informar usuário e senha duas vezes.
+    form?.remove();
+    document.getElementById('title').textContent='Abrindo Central de Atendimento';
+    document.querySelector('.subtitle').textContent='Você será direcionado para o login seguro do sistema.';
     async function checkForAppUpdate(){
       if(!hasTauriInvoke()) return null;
       try {
@@ -64,6 +67,19 @@
       if(version){
         updateVersion.textContent=version;
         updateBanner.classList.add('show');
+        // O banner fica na tela e este alerta nativo avisa o operador mesmo
+        // quando a janela está minimizada ou fora de foco.
+        try {
+          const updateTime = new Intl.DateTimeFormat('pt-BR', {
+            timeZone: 'America/Porto_Velho', dateStyle: 'short', timeStyle: 'short'
+          }).format(new Date());
+          await invokeTauri('trigger_message_alert', {
+            sender: 'Atualização disponível',
+            preview: `A versão ${version} da Central de Atendimento está disponível. Abra o aplicativo e clique em "Atualizar agora".`,
+            instance: 'Atualização do sistema',
+            timestamp: updateTime
+          });
+        } catch (_) {}
         return;
       }
       window.location.replace(portalUrl);

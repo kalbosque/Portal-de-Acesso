@@ -62,14 +62,34 @@ fn register_windows_notification_identity() -> bool {
 }
 
 #[tauri::command]
-fn trigger_message_alert(app: tauri::AppHandle, sender: String, preview: String) {
+fn trigger_message_alert(
+    app: tauri::AppHandle,
+    sender: String,
+    preview: String,
+    instance: Option<String>,
+    timestamp: Option<String>,
+) {
     let sender = sender.trim().to_string();
     let preview = preview.trim().to_string();
-    let body = if preview.is_empty() {
+    let instance = instance.unwrap_or_default().trim().to_string();
+    let timestamp = timestamp.unwrap_or_default().trim().to_string();
+    let message = if preview.is_empty() {
         "Nova mensagem recebida pelo WhatsApp.".to_string()
     } else {
         preview.chars().take(240).collect::<String>()
     };
+    let mut body_parts = vec![message];
+    if !instance.is_empty() || !timestamp.is_empty() {
+        let mut context = Vec::new();
+        if !instance.is_empty() {
+            context.push(format!("Canal: {instance}"));
+        }
+        if !timestamp.is_empty() {
+            context.push(format!("Horário: {timestamp}"));
+        }
+        body_parts.push(context.join(" · "));
+    }
+    let body = body_parts.join("\n");
     let app_title = concat!("Central de Atendimento v", env!("CARGO_PKG_VERSION"));
 
     // Pisca a barra de tarefas sem forçar foco excessivo (reduz o impacto visual e o lag).

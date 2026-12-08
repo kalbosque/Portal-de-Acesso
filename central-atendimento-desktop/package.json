@@ -1,6 +1,6 @@
 {
   "name": "central-atendimento-desktop",
-  "version": "0.1.25",
+  "version": "0.1.27",
   "private": true,
   "scripts": {
     "tauri": "tauri",
