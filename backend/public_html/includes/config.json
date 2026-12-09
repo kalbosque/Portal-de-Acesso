@@ -11,7 +11,7 @@
     "URL_ATENDIMENTO": "http://192.168.1.230:3001/central-atendimento",
     "GUIA_SUPORTE_URL": "uploads/guia_suporte_usuario.pdf",
     "WHATSAPP_WEBHOOK_URL": "http://evolution-api:8080",
-    "WHATSAPP_WEBHOOK_TOKEN": "printdash_evo_key_2024",
+    "WHATSAPP_WEBHOOK_TOKEN": "",
     "WHATSAPP_INSTANCES": [
         {
             "instanceName": "atual-contabilidade",

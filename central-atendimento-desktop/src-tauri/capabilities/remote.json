@@ -12,8 +12,8 @@
       "http://localhost:*/**",
       "http://127.0.0.1:3001/**",
       "http://127.0.0.1:*/**",
-      "https://portaldoacessos.taildb5af5.ts.net:8443/**",
-      "https://portaldoacessos.taildb5af5.ts.net/**",
+      "https://portaldoacessos.taildbf5af.ts.net:8443/**",
+      "https://portaldoacessos.taildbf5af.ts.net/**",
       "https://servidor-xml.taildbf5af.ts.net:8443/**",
       "https://servidor-xml.taildbf5af.ts.net/**",
       "https://*.taildbf5af.ts.net:8443/**",
@@ -33,6 +33,8 @@
     "core:window:allow-is-minimized",
     "allow-trigger-message-alert",
     "allow-exit-app",
+    "allow-fetch-update",
+    "allow-install-update",
     "core:window:allow-close",
     "core:window:allow-destroy",
     "notification:default",
@@ -40,6 +42,7 @@
     "notification:allow-request-permission",
     "notification:allow-check-permissions",
     "notification:allow-is-permission-granted",
-    "notification:allow-permission-state"
+    "notification:allow-permission-state",
+    "updater:default"
   ]
 }

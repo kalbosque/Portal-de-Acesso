@@ -101,9 +101,17 @@ def _get_instance_presence(instance: dict) -> tuple[str, set]:
 
 
 def _display_datetime(value: datetime) -> datetime:
-    """Converte timestamps UTC armazenados para o horário de Rondônia."""
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
+    """Exibe timestamps no horário de Rondônia.
+
+    O PostgreSQL usa o fuso do container (America/Porto_Velho) ao devolver
+    colunas timestamptz e alguns drivers entregam esse valor sem tzinfo.
+    Nesse caso, o horário já é local e não pode ser tratado como UTC, senão
+    a tela subtrai quatro horas indevidamente.
+    """
+    # A tabela legada usa timestamp without time zone. Mesmo quando o ORM
+    # devolve um tzinfo artificial, o relógio gravado é o relógio local de
+    # Rondônia; remover o rótulo antes de anexar o fuso evita subtrair 4h.
+    value = value.replace(tzinfo=None).replace(tzinfo=DISPLAY_TIMEZONE)
     return value.astimezone(DISPLAY_TIMEZONE)
 
 

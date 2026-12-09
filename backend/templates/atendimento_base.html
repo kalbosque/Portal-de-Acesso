@@ -84,9 +84,22 @@
         .tauri-loading-text { color: #cbd5e1; font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
         .tauri-loading-spinner { width: 20px; height: 20px; border: 3px solid rgba(110, 231, 183, .2); border-top-color: #34d399; border-radius: 999px; animation: tauri-loading-spin .8s linear infinite; }
         @keyframes tauri-loading-spin { to { transform: rotate(360deg); } }
+        #tauri-update-banner { display: none; }
+        body.desktop-focus #tauri-update-banner,
+        body.tauri-app #tauri-update-banner { position: fixed; top: 18px; left: 28px; z-index: 9990; width: 288px; max-width: calc(100vw - 56px); min-height: 26px; align-items: center; gap: .45rem; padding: .22rem .5rem; border: 1px solid #ef4444; border-radius: .45rem; background: rgba(8, 15, 30, .97); box-shadow: 0 6px 18px rgba(0,0,0,.35); color: #f8fafc; font-size: .66rem; }
+        @media (max-width: 1100px) {
+            body.desktop-focus #tauri-update-banner { width: 228px; }
+        }
+        body.desktop-focus #tauri-update-banner.is-visible,
+        body.tauri-app #tauri-update-banner.is-visible { display: flex; }
+        body.desktop-focus:has(#tauri-update-banner.is-visible) .col-sidebar > .p-4 { padding-top: 38px !important; }
+        #tauri-update-banner .tauri-update-text { min-width: 0; flex: 1; font-weight: 800; line-height: 1.2; }
+        #tauri-update-banner .tauri-update-actions { display: flex; flex-shrink: 0; gap: .25rem; }
+        #tauri-update-banner button { border: 0; border-radius: .25rem; padding: .24rem .45rem; color: #fff; background: #16a34a; font-size: .58rem; font-weight: 900; cursor: pointer; }
+        #tauri-update-banner button:last-child { color: #cbd5e1; background: rgba(255,255,255,.12); }
     </style>
 </head>
-<body class="page-shell{% if desktop_mode|default(false) %} desktop-focus{% endif %}">
+<body class="page-shell{% if desktop_mode|default(false) %} desktop-focus{% if not agenda_enabled|default(false) %} desktop-agenda-hidden{% endif %}{% endif %}">
     {% if desktop_mode|default(false) %}
     <div id="tauri-loading-screen" aria-live="polite" aria-label="Carregando Central de Atendimento">
         <div class="tauri-loading-content">
@@ -112,6 +125,10 @@
     </script>
     {% endif %}
     {% if authenticated|default(false) %}
+    <div id="tauri-update-banner" role="status" aria-live="polite">
+        <span class="tauri-update-text">Nova versão <strong id="tauri-update-version"></strong> disponível.</span>
+        <span class="tauri-update-actions"><button type="button" id="tauri-update-install">Sim</button><button type="button" id="tauri-update-later">Não</button></span>
+    </div>
     <header class="sticky top-0 z-50 border-b border-white/10 bg-slate-950/90 backdrop-blur-xl shadow-[0_10px_40px_-24px_rgba(0,0,0,0.5)]">
         <div class="mx-auto flex max-w-screen-2xl flex-wrap items-center justify-between gap-4 px-4 py-4 lg:px-8">
             <div class="attendance-brand flex items-center gap-4">
@@ -164,6 +181,13 @@
             document.querySelector('.attendance-nav')?.classList.add('menu-collapsed');
             document.body.classList.remove('attendance-menu-expanded');
         }
+        async function getDesktopLoginUrl() {
+            const version = await getInstalledTauriVersion().catch(() => null);
+            return version
+                ? `/atendimento/login?desktop=1&desktop_version=${encodeURIComponent(version)}`
+                : '/atendimento/login?desktop=1';
+        }
+        window.getDesktopLoginUrl = getDesktopLoginUrl;
         async function sairDaCentral(event) {
             event?.stopPropagation();
             try { fetch('/api/auth/logout', { method: 'POST', keepalive: true }); } catch (_) {}
@@ -173,9 +197,145 @@
             document.cookie = 'username=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
             document.cookie = 'user_perms=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
             const isDesktopApp = document.body.classList.contains('desktop-focus') || new URLSearchParams(window.location.search).get('desktop') === '1';
-            window.location.replace(isDesktopApp ? '/atendimento/login?desktop=1' : '/atendimento/login');
+            window.location.replace(isDesktopApp ? await getDesktopLoginUrl() : '/atendimento/login');
         }
         window.sairDaCentral = sairDaCentral;
+        let tauriUpdateChecking = false;
+        let tauriFallbackDownloadUrl = '/static/downloads/Central-de-Atendimento-Operador-latest.exe';
+        function hasTauriInvoke() {
+            return Boolean(window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke);
+        }
+        function invokeTauriCommand(command, args) {
+            if (window.__TAURI__?.core?.invoke) {
+                return window.__TAURI__.core.invoke(command, args);
+            }
+            return window.__TAURI_INTERNALS__.invoke(command, args);
+        }
+        function compareSemver(remoteVersion, currentVersion) {
+            const parse = (v) => String(v || '').trim().replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+            const a = parse(remoteVersion);
+            const b = parse(currentVersion);
+            const len = Math.max(a.length, b.length);
+            for (let i = 0; i < len; i++) {
+                const av = a[i] || 0;
+                const bv = b[i] || 0;
+                if (av > bv) return 1;
+                if (av < bv) return -1;
+            }
+            return 0;
+        }
+        async function getInstalledTauriVersion() {
+            try {
+                if (window.__TAURI__?.app?.getVersion) {
+                    const v = await window.__TAURI__.app.getVersion();
+                    if (v) return String(v).trim();
+                }
+            } catch (_) {}
+            try {
+                const v = await invokeTauriCommand('plugin:app|version');
+                if (v) return String(v).trim();
+            } catch (_) {}
+            try {
+                const title = await window.__TAURI__?.window?.getCurrentWindow?.()?.title?.();
+                const match = String(title || '').match(/v?(\d+\.\d+\.\d+)/);
+                if (match) return match[1];
+            } catch (_) {}
+            return null;
+        }
+        async function fetchLatestManifestFallback() {
+            const resp = await fetch('/static/updates/latest.json?t=' + Date.now(), { cache: 'no-store' });
+            if (!resp.ok) return null;
+            const raw = (await resp.text()).replace(/^\uFEFF/, '');
+            const data = JSON.parse(raw);
+            if (!data?.version) return null;
+            let url = data?.platforms?.['windows-x86_64']?.url || '/static/downloads/Central-de-Atendimento-Operador-latest.exe';
+            try {
+                const parsed = new URL(url, window.location.origin);
+                if (parsed.pathname.startsWith('/static/')) url = parsed.pathname;
+            } catch (_) {}
+            return { version: String(data.version).trim(), url };
+        }
+        function triggerFallbackInstallerDownload(url) {
+            const downloadUrl = url || '/static/downloads/Central-de-Atendimento-Operador-latest.exe';
+            const filename = downloadUrl.split('/').pop() || 'Central-de-Atendimento-Operador-latest.exe';
+            const link = document.createElement('a');
+            link.style.display = 'none';
+            link.href = downloadUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            window.setTimeout(() => link.remove(), 1500);
+            return filename;
+        }
+        async function verificarAtualizacaoTauri() {
+            const bannerEl = document.getElementById('tauri-update-banner');
+            if (tauriUpdateChecking || !hasTauriInvoke() || !bannerEl) return;
+            document.body.classList.add('tauri-app');
+            tauriUpdateChecking = true;
+            try {
+                let version = null;
+                try {
+                    version = await invokeTauriCommand('fetch_update');
+                } catch (nativeErr) {
+                    console.warn('fetch_update indisponivel, usando fallback web:', nativeErr);
+                    const [currentVersion, latest] = await Promise.all([
+                        getInstalledTauriVersion(),
+                        fetchLatestManifestFallback()
+                    ]);
+                    if (currentVersion && latest && compareSemver(latest.version, currentVersion) > 0) {
+                        version = latest.version;
+                        tauriFallbackDownloadUrl = latest.url;
+                    }
+                }
+                if (!version) return;
+                try {
+                    if (sessionStorage.getItem('tauri_update_dismissed') === String(version)) return;
+                } catch (_) {}
+                const banner = document.getElementById('tauri-update-banner');
+                const versionLabel = document.getElementById('tauri-update-version');
+                if (!banner || !versionLabel) return;
+                versionLabel.textContent = version;
+                banner.classList.add('is-visible');
+            } catch (err) {
+                console.warn('Falha ao verificar atualizacao Tauri:', err);
+            } finally {
+                tauriUpdateChecking = false;
+            }
+        }
+        document.getElementById('tauri-update-later')?.addEventListener('click', () => {
+            const banner = document.getElementById('tauri-update-banner');
+            const versionLabel = document.getElementById('tauri-update-version');
+            try {
+                if (versionLabel?.textContent) {
+                    sessionStorage.setItem('tauri_update_dismissed', versionLabel.textContent.trim());
+                }
+            } catch (_) {}
+            banner?.classList.remove('is-visible');
+        });
+        document.getElementById('tauri-update-install')?.addEventListener('click', async (event) => {
+            const button = event.currentTarget;
+            if (!hasTauriInvoke()) return;
+            button.disabled = true;
+            button.textContent = '...';
+            try {
+                await invokeTauriCommand('install_update');
+            } catch (err) {
+                console.warn('install_update indisponivel, baixando instalador:', err);
+                const fileName = triggerFallbackInstallerDownload(tauriFallbackDownloadUrl);
+                button.textContent = 'Baixado';
+                if (typeof mostrarToast === 'function') {
+                    mostrarToast(`Instalador salvo em Downloads (${fileName}). Execute para atualizar.`);
+                }
+                window.setTimeout(() => {
+                    button.disabled = false;
+                    button.textContent = 'Sim';
+                }, 4000);
+            }
+        });
+        if (document.getElementById('tauri-update-banner')) {
+            verificarAtualizacaoTauri();
+            window.setInterval(verificarAtualizacaoTauri, 600000);
+        }
         document.addEventListener('click', function(event) {
             const menu = document.querySelector('.attendance-nav');
             const toggle = document.querySelector('.attendance-menu-toggle');

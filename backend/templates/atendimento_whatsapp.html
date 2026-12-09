@@ -336,6 +336,10 @@
         max-height: 115px !important;
         object-fit: contain !important;
     }
+    /* Em álbuns, o remetente aparece no cabeçalho; não repetir "Encaminhada" em cada foto. */
+    .media-album > .message-row .forwarded-label { display: none !important; }
+    .media-album { width: min(100%, 360px); max-height: 240px; }
+    .media-album > .message-row { max-height: 160px; }
     @media (max-width: 640px) {
         .media-album { width: min(100%, 300px); }
     }
@@ -553,7 +557,7 @@
         .mobile-transfer-panel select { background: #243642; color: #f8fafc; border-color: rgba(148,163,184,.35); }
     .mobile-transfer-panel button { background: #059669; color: #fff; }
     }
-    #attendance-toast { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 160; display: flex; max-width: min(360px, calc(100vw - 2rem)); transform: translateY(1rem); opacity: 0; pointer-events: none; transition: opacity .15s ease, transform .15s ease; }
+    #attendance-toast { position: fixed; right: 1.25rem; bottom: 5.5rem; z-index: 160; display: flex; max-width: min(390px, calc(100vw - 2rem)); transform: translateY(1rem); opacity: 0; pointer-events: none; transition: opacity .15s ease, transform .15s ease; cursor: pointer; }
     #attendance-toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
 
     /* Chat Baloon Bubble styling */
@@ -818,9 +822,10 @@
 {% endif %}
 
 <audio id="notif-sound" src="https://assets.mixkit.co/active_storage/sfx/2357/2357-84.wav" preload="auto"></audio>
-<div id="attendance-toast" class="flex items-center gap-3 rounded-2xl border border-emerald-400/30 bg-slate-900/95 px-4 py-3 shadow-2xl backdrop-blur">
+<div id="attendance-toast" class="flex items-center gap-3 rounded-2xl border border-emerald-400/30 bg-slate-900/95 px-4 py-3 shadow-2xl backdrop-blur" role="button" tabindex="0" title="Abrir conversa">
     <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 text-lg text-emerald-300">💬</div>
-    <div class="min-w-0"><span id="attendance-toast-title" class="block text-[10px] font-black uppercase tracking-widest text-emerald-300">Nova mensagem</span><span id="attendance-toast-message" class="mt-1 block line-clamp-2 text-xs font-semibold text-slate-200"></span></div>
+    <div class="min-w-0 flex-1"><span id="attendance-toast-title" class="block text-[10px] font-black uppercase tracking-widest text-emerald-300">Nova mensagem</span><span id="attendance-toast-meta" class="mt-1 block text-[9px] font-bold text-slate-400"></span><span id="attendance-toast-message" class="mt-1 block line-clamp-2 text-xs font-semibold text-slate-200"></span><span class="mt-2 block text-[9px] font-black uppercase tracking-wider text-emerald-300">Clique para abrir a conversa</span></div>
+    <button id="attendance-toast-close" type="button" class="shrink-0 self-start text-lg leading-none text-slate-500 hover:text-white" aria-label="Fechar aviso">×</button>
 </div>
 {% if is_admin or can_edit_identity %}
 <div id="tauriStatusModal" class="hidden fixed inset-0 z-[120] items-center justify-center bg-slate-950/90 p-4 backdrop-blur-xl">
@@ -1959,15 +1964,28 @@
         }
     }
 
-    function mostrarToast(message, title = 'Central de Atendimento') {
+    let toastTicketId = null;
+    function mostrarToast(message, title = 'Central de Atendimento', ticketId = null, meta = '') {
         const toast = document.getElementById('attendance-toast');
         if (!toast) return;
         document.getElementById('attendance-toast-title').textContent = title;
+        document.getElementById('attendance-toast-meta').textContent = meta;
         document.getElementById('attendance-toast-message').textContent = message;
+        toastTicketId = ticketId;
         toast.classList.add('show');
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => toast.classList.remove('show'), 4500);
     }
+
+    document.getElementById('attendance-toast')?.addEventListener('click', (event) => {
+        if (event.target.closest('#attendance-toast-close')) return;
+        if (toastTicketId) openChat(toastTicketId);
+        document.getElementById('attendance-toast')?.classList.remove('show');
+    });
+    document.getElementById('attendance-toast-close')?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        document.getElementById('attendance-toast')?.classList.remove('show');
+    });
 
     async function notifyIncomingMessage(data, isNewChat = false) {
         const incomingText = String(data.preview || data.mensagem || '').trim();
@@ -1978,6 +1996,8 @@
         const name = data.usuario || 'Cliente';
         const rawPreview = data.preview || data.mensagem || 'Nova mensagem recebida';
         const isTauriApp = !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
+        const ticketId = data.ticket_id || data.chamado_id || data.id || null;
+        const meta = [data.whatsapp_instance || 'WhatsApp', data.data_hora || 'Agora'].filter(Boolean).join(' · ');
         const preview = formatMessagePreview(rawPreview);
         let mediaTitle = isNewChat ? 'Novo atendimento' : 'Nova mensagem';
         let isMediaPreview = false;
@@ -1993,24 +2013,31 @@
         // O Tauri possui alerta nativo próprio; não exibir o toast dentro da
         // janela, pois ele cobre a fila de atendimentos. No navegador web,
         // o toast continua disponível normalmente.
+        const appIsVisible = document.visibilityState === 'visible' && document.hasFocus();
         if (!isTauriApp) {
-            mostrarToast(`${name}: ${preview}`, mediaTitle);
+            mostrarToast(`${name}: ${preview}`, mediaTitle, ticketId, meta);
         }
 
         // Título piscante sempre (mesmo com o app em foco mas sem olhar a fila)
         startTitleBlink(mediaTitle);
 
-        // Notificação nativa do Windows via Tauri (funciona mesmo com app minimizado)
-        if (isTauriApp) {
+        // Notificação nativa do Windows via Tauri (quando minimizado, na bandeja ou sem foco)
+        if (isTauriApp && !appIsVisible) {
             // Evita que o Windows coalesça várias fotos idênticas do mesmo álbum.
             const nativePreview = preview;
             nativeNotificationQueue = nativeNotificationQueue
                 .catch(() => {})
                 .then(async () => {
                     try {
+                        const invokeArgs = {
+                            sender: name,
+                            preview: nativePreview,
+                            instance: data.whatsapp_instance || '',
+                            timestamp: data.data_hora || ''
+                        };
                         const invokeResult = window.__TAURI_INTERNALS__
-                            ? window.__TAURI_INTERNALS__.invoke('trigger_message_alert', { sender: name, preview: nativePreview })
-                            : window.__TAURI__.core.invoke('trigger_message_alert', { sender: name, preview: nativePreview });
+                            ? window.__TAURI_INTERNALS__.invoke('trigger_message_alert', invokeArgs)
+                            : window.__TAURI__.core.invoke('trigger_message_alert', invokeArgs);
                         await Promise.race([
                             Promise.resolve(invokeResult),
                             new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
@@ -2296,8 +2323,11 @@
                     const previous = Number(notificationSnapshot.get(key) || 0);
                     if (unread > previous && !sameTicket(chat.id, activeTicketId)) {
                         notifyIncomingMessage({
+                            ticket_id: chat.id,
                             usuario: getChatDisplayName(chat),
-                            preview: chat.ultima_mensagem || 'Nova mensagem recebida'
+                            preview: chat.ultima_mensagem || 'Nova mensagem recebida',
+                            whatsapp_instance: chat.whatsapp_instance,
+                            data_hora: chat.data_ultima_mensagem
                         });
                     }
                 });
@@ -2316,10 +2346,13 @@
             if (e.sessionExpired) {
                 markSessionExpired();
                 if (listDiv) {
+                    const loginHref = isDesktopApp
+                        ? (window.getDesktopLoginUrl ? await window.getDesktopLoginUrl() : '/atendimento/login?desktop=1')
+                        : '/atendimento/login';
                     listDiv.innerHTML = `<div class="text-center py-10 px-4 text-amber-300 text-xs font-bold">
                         <div class="mb-3">Sessao expirada.</div>
                         <div class="mb-4 text-slate-400 font-normal">Faca login novamente para carregar as conversas.</div>
-                        <a href="/atendimento/login?desktop=1" class="inline-block rounded-lg bg-emerald-500/20 px-4 py-2 text-emerald-300 hover:bg-emerald-500/30">Fazer login</a>
+                        <a href="${loginHref}" class="inline-block rounded-lg bg-emerald-500/20 px-4 py-2 text-emerald-300 hover:bg-emerald-500/30">Fazer login</a>
                     </div>`;
                 }
                 return;
@@ -2708,7 +2741,10 @@
         document.cookie = 'user_name=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
         document.cookie = 'username=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
         document.cookie = 'user_perms=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
-        window.location.replace('/atendimento/login?desktop=1');
+        const loginUrl = isDesktopApp
+            ? (window.getDesktopLoginUrl ? await window.getDesktopLoginUrl() : '/atendimento/login?desktop=1')
+            : '/atendimento/login';
+        window.location.replace(loginUrl);
     }
     window.sairDaCentral = sairDaCentral;
 
@@ -5068,15 +5104,16 @@
                         const activeMessageId = data.msg_id || data.message_id || data.id;
                         const existingRow = activeMessageId ? document.querySelector(`[data-message-id="${CSS.escape(String(activeMessageId))}"]`) : null;
                         if (!existingRow) {
+                            const receivedAt = String(data.data_hora || '').trim();
                             appendMessageToTimeline({
                                 id: activeMessageId,
                                 is_me: data.is_me || data.usuario === currentUser,
                                 usuario: data.usuario || 'Cliente',
                                 mensagem: data.preview || data.mensagem || '...',
                                 whatsapp_status: data.whatsapp_status || (data.is_me || data.usuario === currentUser ? 'sent' : ''),
-                                data_hora: new Date().toLocaleString('pt-BR', {
+                                data_hora: receivedAt || new Date().toLocaleString('pt-BR', {
                                     day: '2-digit', month: '2-digit', year: 'numeric',
-                                    hour: '2-digit', minute: '2-digit'
+                                    hour: '2-digit', minute: '2-digit', timeZone: 'America/Porto_Velho'
                                 })
                             }, true);
                         }
@@ -5103,9 +5140,12 @@
                     const c = chatsData.find(x => sameTicket(x.id, tId));
                     if(c) {
                         c.ultima_mensagem = data.preview || data.mensagem || '...';
-                        const d = new Date();
-                        c.data_ultima_mensagem = `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth()+1).toString().padStart(2, '0')} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
-                        c.data_ultima_mensagem_iso = d.toISOString();
+                        const receivedAt = String(data.data_hora || '').trim();
+                        const receivedMatch = receivedAt.match(/^(\d{2}\/\d{2})(?:\/\d{4})? (\d{2}:\d{2})/);
+                        if (receivedMatch) {
+                            c.data_ultima_mensagem = `${receivedMatch[1]} ${receivedMatch[2]}`;
+                        }
+                        c.data_ultima_mensagem_iso = receivedAt || new Date().toISOString();
                         
                         chatsData = chatsData.filter(x => !sameTicket(x.id, tId));
                         chatsData.unshift(c);

@@ -7,11 +7,12 @@ Atendimento permanece desligado até a fase de piloto.
 import json
 import re
 import os
+import tempfile
 import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request, UploadFile, File
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlmodel import Session, select
 from sqlalchemy import text
 
@@ -20,6 +21,7 @@ from database import engine
 from models import Usuario
 from api_users_mgmt import hash_password
 from atendimento_tenant_context import resolve_context
+from tenant_backup import export_company, merge_company_backup
 
 router = APIRouter(prefix="/api/atendimento/tenants", tags=["Atendimento Multiempresa"])
 DOCUMENTO_RE = re.compile(r"^\d{11,14}$")
@@ -246,6 +248,86 @@ def company_management(company_id: int, request: Request):
             GROUP BY i.id, i.instance_name, i.label ORDER BY i.label, i.instance_name
         """).bindparams(id=company_id)).mappings().all()
     return {"company": dict(company), "global_admin": is_global, "users": [dict(row) for row in users], "sectors": [dict(row) for row in sectors], "instances": [dict(row) for row in instances]}
+
+
+@router.get("/companies/{company_id}/backup")
+def backup_company(company_id: int, request: Request):
+    """Exporta somente os dados da empresa, sem interromper os demais tenants."""
+    _require_company_manager(request, company_id)
+    try:
+        backup_path = export_company(company_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(
+        backup_path,
+        media_type="application/zip",
+        filename=backup_path.name,
+    )
+
+
+@router.post("/companies/{company_id}/restore")
+async def restore_company_backup(
+    company_id: int,
+    request: Request,
+    backup: UploadFile = File(...),
+    confirm: bool = Form(False),
+):
+    """Mescla um backup da empresa sem apagar dados existentes."""
+    _require_platform_admin(request)
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Confirmação obrigatória para restaurar o backup")
+    if not backup.filename or not backup.filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Selecione um arquivo ZIP de backup")
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="tenant_restore_", suffix=".zip", delete=False) as temporary:
+            temporary_path = temporary.name
+            while chunk := await backup.read(1024 * 1024):
+                temporary.write(chunk)
+        result = merge_company_backup(temporary_path, company_id)
+        return {"success": True, "message": "Backup mesclado sem apagar dados existentes.", **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Não foi possível restaurar o backup.") from exc
+    finally:
+        if temporary_path:
+            try:
+                os.unlink(temporary_path)
+            except OSError:
+                pass
+
+
+@router.post("/restore")
+async def restore_backup_without_company(
+    request: Request,
+    backup: UploadFile = File(...),
+    confirm: bool = Form(False),
+):
+    """Restaura um backup quando o banco ainda não possui empresas."""
+    _require_platform_admin(request)
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Confirmação obrigatória para restaurar o backup")
+    if not backup.filename or not backup.filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Selecione um arquivo ZIP de backup")
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="tenant_restore_", suffix=".zip", delete=False) as temporary:
+            temporary_path = temporary.name
+            while chunk := await backup.read(1024 * 1024):
+                temporary.write(chunk)
+        result = merge_company_backup(temporary_path)
+        return {"success": True, "message": "Backup restaurado sem apagar dados existentes.", **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Não foi possível restaurar o backup.") from exc
+    finally:
+        if temporary_path:
+            try:
+                os.unlink(temporary_path)
+            except OSError:
+                pass
 
 @router.post("/companies/{company_id}/users/{user_id}/status")
 def update_company_user_status(company_id: int, user_id: int, request: Request, ativo: str = Form(...)):

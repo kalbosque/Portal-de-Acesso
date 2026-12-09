@@ -61,7 +61,17 @@ def load_app_config():
     if os.path.exists(config_path):
         try:
             with open(config_path, "r", encoding="utf-8-sig") as f:
-                return json.load(f)
+                config = json.load(f)
+                # Segredos nunca devem ficar versionados no config.json.
+                # Mantemos fallback para EVOLUTION_API_KEY para não quebrar
+                # instalações existentes que ainda não definiram a variável
+                # específica do webhook.
+                config["WHATSAPP_WEBHOOK_TOKEN"] = (
+                    os.getenv("WHATSAPP_WEBHOOK_TOKEN")
+                    or os.getenv("EVOLUTION_API_KEY")
+                    or config.get("WHATSAPP_WEBHOOK_TOKEN", "")
+                )
+                return config
         except (OSError, json.JSONDecodeError) as exc:
             logger.error("Não foi possível carregar %s: %s", config_path, exc)
     return default_config
@@ -70,6 +80,26 @@ APP_CONFIG = load_app_config()
 
 # engine agora vem do database.py
 app = FastAPI(title=APP_CONFIG.get("APP_NAME", "PrintDash"))
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Aplica proteções HTTP compatíveis com o portal e com o Tauri."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), payment=()")
+    return response
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    """Endpoint leve para monitoramento e healthcheck do container."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "ok"}
+    except Exception as exc:
+        logger.error("Healthcheck indisponível: %s", exc)
+        return JSONResponse(status_code=503, content={"status": "degraded", "database": "unavailable"})
 
 @app.middleware("http")
 async def restrict_study_accounts(request: Request, call_next):
@@ -2212,7 +2242,7 @@ async def estudos_admin(request: Request, mensagem: str = None, erro: bool = Fal
             if momento_login:
                 if momento_login.tzinfo is None:
                     momento_login = momento_login.replace(tzinfo=timezone.utc)
-                horarios_entrada[usuario.id] = momento_login.astimezone(ZoneInfo("America/Manaus")).strftime("%d/%m/%Y às %H:%M")
+                horarios_entrada[usuario.id] = momento_login.astimezone(ZoneInfo("America/Porto_Velho")).strftime("%d/%m/%Y às %H:%M")
             else:
                 horarios_entrada[usuario.id] = "Ainda não entrou"
             if api_auth._is_account_status_denied(usuario) or not usuario.last_seen:
@@ -3751,12 +3781,29 @@ async def view_executivo(request: Request):
         )
 
 
+def _get_published_desktop_version(default: str = "0.1.27") -> str:
+    latest_path = os.path.join(BASE_DIR, "static", "updates", "latest.json")
+    try:
+        with open(latest_path, "r", encoding="utf-8-sig") as f:
+            version = str(json.load(f).get("version") or "").strip()
+            if version:
+                return version
+    except (OSError, ValueError, TypeError):
+        pass
+    return default
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def view_login(request: Request, intent: str = ""):
     return templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"config": APP_CONFIG, "intent": intent, "only_atendimento": False}
+        context={
+            "config": APP_CONFIG,
+            "intent": intent,
+            "only_atendimento": False,
+            "desktop_latest_version": _get_published_desktop_version(),
+        },
     )
 
 @app.get("/estudos/login", response_class=HTMLResponse)
@@ -3767,7 +3814,7 @@ async def view_estudos_login(request: Request):
         context={"config": APP_CONFIG, "estudos_logo_url": _get_study_logo_url()},
     )
 
-DESKTOP_MIN_VERSION = (0, 1, 24)
+DESKTOP_MIN_VERSION = (0, 1, 29)
 
 def _desktop_version_tuple(value: str):
     try:
@@ -3785,7 +3832,12 @@ async def view_atendimento_login(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="atendimento_login.html",
-        context={"config": login_config, "desktop_mode": desktop_mode, "desktop_update_required": desktop_update_required}
+        context={
+            "config": login_config,
+            "desktop_mode": desktop_mode,
+            "desktop_update_required": desktop_update_required,
+            "desktop_latest_version": _get_published_desktop_version(),
+        },
     )
 
 def _can_access_atendimento(request: Request) -> bool:

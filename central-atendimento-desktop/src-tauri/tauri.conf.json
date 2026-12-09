@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Central de Atendimento Operador",
-  "version": "0.1.27",
+  "version": "0.1.29",
   "identifier": "br.com.atualrnc.central-atendimento-operador",
   "build": {
     "frontendDist": "../src"
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Central de Atendimento v0.1.27",
+        "title": "Central de Atendimento v0.1.29",
         "url": "index.html",
         "width": 1200,
         "height": 760,
@@ -41,7 +41,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCRTY4N0FEOTE4MkFBMzgKUldRNHFvS1JyWWZtaTZReGd0NGUxbVZUVGVkWnBmcHdRajliamVQMEFzL3k0QzVBSTNBS0NCcW0K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVCNkY2NEM3MTU0ODZBMTQKUldRVWFrZ1Z4MlJ2NjAyZDRrQTZxbzBuL0FLL3QzTVNvVTVyQU9TMjIzUDZJTHNOQXYxcGI3UGwK",
       "endpoints": [
         "https://portaldoacessos.taildbf5af.ts.net:8443/static/updates/latest.json"
       ],

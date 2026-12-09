@@ -10,6 +10,7 @@ from typing import Optional
 import bcrypt
 from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from sqlmodel import Session, select
 from sqlalchemy import text
 
@@ -142,8 +143,11 @@ async def login(
             if status == "bloqueado":
                 return JSONResponse({"success": False, "detail": "Sua conta foi bloqueada. Entre em contato com o administrador."}, status_code=403)
 
-            temp_valid = bool(user.senha_temp) and verify_password(password, user.senha_temp)
-            if not verify_password(password, user.password_hash) and not temp_valid:
+            password_valid = await run_in_threadpool(verify_password, password, user.password_hash)
+            temp_valid = False
+            if not password_valid and user.senha_temp:
+                temp_valid = await run_in_threadpool(verify_password, password, user.senha_temp)
+            if not password_valid and not temp_valid:
                 return JSONResponse({"success": False, "detail": "E-mail/usuario ou senha incorretos."}, status_code=401)
 
             if user.role == "cliente_atendimento" and intent != "atendimento":
@@ -258,7 +262,8 @@ async def reset_senha(login_id: str = Form(...)):
 
         temp = secrets.token_hex(4).upper()
         email = registered_email
-        email_sent = send_email_async(
+        email_sent = await run_in_threadpool(
+            send_email_async,
             email,
             "Recuperacao de acesso - Sistema de Impressao",
             f"""
@@ -277,7 +282,7 @@ async def reset_senha(login_id: str = Form(...)):
                 status_code=503,
             )
 
-        user.senha_temp = hash_password(temp)
+        user.senha_temp = await run_in_threadpool(hash_password, temp)
         session.add(user)
         session.commit()
 
@@ -326,7 +331,7 @@ async def change_password(request: Request, password: str = Form(...), confirm_p
         if not user:
             return JSONResponse({"success": False, "detail": "Usuario nao encontrado"}, status_code=404)
 
-        user.password_hash = hash_password(password)
+        user.password_hash = await run_in_threadpool(hash_password, password)
         user.senha_temp = None
         session.add(user)
         session.commit()
@@ -365,10 +370,10 @@ async def cadastrar_estudos(
             (nome, email, username, password_hash, codigo_hash, codigo_digest, expira_em, tentativas, usado)
             VALUES (:nome, :email, :username, :password_hash, :codigo_hash, :codigo_digest, :expira_em, 0, FALSE)"""), {
                 "nome": nome[:180], "email": email[:255], "username": username[:120],
-                "password_hash": hash_password(password), "codigo_hash": hash_password(codigo), "codigo_digest": _digest_codigo_estudos(codigo), "expira_em": expira,
+                "password_hash": await run_in_threadpool(hash_password, password), "codigo_hash": await run_in_threadpool(hash_password, codigo), "codigo_digest": _digest_codigo_estudos(codigo), "expira_em": expira,
             })
 
-    if not send_email_async(email, "Confirme seu cadastro na Área de Estudos", _email_codigo_estudos(nome, codigo)):
+    if not await run_in_threadpool(send_email_async, email, "Confirme seu cadastro na Área de Estudos", _email_codigo_estudos(nome, codigo)):
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM estudos_cadastros_confirmacao WHERE lower(email) = :email AND usado = FALSE"), {"email": email})
         return JSONResponse({"success": False, "detail": "Não foi possível enviar o e-mail. Configure o SMTP e tente novamente."}, status_code=503)
@@ -391,7 +396,10 @@ async def confirmar_codigo_estudos(email: str = Form(...), codigo: str = Form(..
         if row["tentativas"] >= ESTUDO_CODIGO_MAX_TENTATIVAS:
             return JSONResponse({"success": False, "detail": "Limite de tentativas atingido. Solicite um novo código."}, status_code=429)
         codigo_valido = bool(row.get("codigo_digest")) and hmac.compare_digest(_digest_codigo_estudos(codigo), row["codigo_digest"])
-        if not codigo_valido and not verify_password(codigo, row["codigo_hash"]):
+        codigo_bcrypt_valido = False
+        if not codigo_valido:
+            codigo_bcrypt_valido = await run_in_threadpool(verify_password, codigo, row["codigo_hash"])
+        if not codigo_valido and not codigo_bcrypt_valido:
             conn.execute(text("UPDATE estudos_cadastros_confirmacao SET tentativas = tentativas + 1 WHERE id = :id"), {"id": row["id"]})
             return JSONResponse({"success": False, "detail": "Código inválido."}, status_code=400)
 
@@ -414,8 +422,9 @@ async def reenviar_codigo_estudos(email: str = Form(...)):
         if not row:
             return JSONResponse({"success": False, "detail": "Cadastro pendente não encontrado."}, status_code=404)
         codigo = _novo_codigo_estudos()
-        conn.execute(text("UPDATE estudos_cadastros_confirmacao SET codigo_hash = :codigo_hash, codigo_digest = :codigo_digest, expira_em = :expira_em, tentativas = 0 WHERE id = :id"), {"codigo_hash": hash_password(codigo), "codigo_digest": _digest_codigo_estudos(codigo), "expira_em": datetime.now(timezone.utc) + timedelta(minutes=ESTUDO_CODIGO_EXPIRA_MINUTOS), "id": row["id"]})
-    if not send_email_async(email, "Novo código de confirmação da Área de Estudos", _email_codigo_estudos(row["nome"], codigo)):
+        codigo_hash = await run_in_threadpool(hash_password, codigo)
+        conn.execute(text("UPDATE estudos_cadastros_confirmacao SET codigo_hash = :codigo_hash, codigo_digest = :codigo_digest, expira_em = :expira_em, tentativas = 0 WHERE id = :id"), {"codigo_hash": codigo_hash, "codigo_digest": _digest_codigo_estudos(codigo), "expira_em": datetime.now(timezone.utc) + timedelta(minutes=ESTUDO_CODIGO_EXPIRA_MINUTOS), "id": row["id"]})
+    if not await run_in_threadpool(send_email_async, email, "Novo código de confirmação da Área de Estudos", _email_codigo_estudos(row["nome"], codigo)):
         return JSONResponse({"success": False, "detail": "Não foi possível enviar o e-mail."}, status_code=503)
     return JSONResponse({"success": True, "message": "Novo código enviado."})
 
@@ -439,7 +448,7 @@ async def solicitar_recuperacao_estudos(email: str = Form(...)):
                 "usuario_id": user_id, "email": email, "codigo_digest": _digest_codigo_estudos(codigo),
                 "expira_em": datetime.now(timezone.utc) + timedelta(minutes=ESTUDO_CODIGO_EXPIRA_MINUTOS),
             })
-    if not send_email_async(email, "Código para alterar sua senha nos Estudos", _email_codigo_recuperacao_estudos(nome, codigo)):
+    if not await run_in_threadpool(send_email_async, email, "Código para alterar sua senha nos Estudos", _email_codigo_recuperacao_estudos(nome, codigo)):
         return JSONResponse({"success": False, "detail": "Não foi possível enviar o código para o e-mail."}, status_code=503)
     return JSONResponse({"success": True, "message": "Código de alteração de senha enviado para seu e-mail."})
 
@@ -492,7 +501,8 @@ async def alterar_senha_codigo_estudos(
         if not hmac.compare_digest(_digest_codigo_estudos(codigo), row["codigo_digest"]):
             conn.execute(text("UPDATE estudos_recuperacao_codigos SET tentativas = tentativas + 1 WHERE id = :id"), {"id": row["id"]})
             return JSONResponse({"success": False, "detail": "Código inválido."}, status_code=400)
-        conn.execute(text("UPDATE usuarios SET password_hash = :password_hash, senha_temp = NULL WHERE id = :usuario_id"), {"password_hash": hash_password(password), "usuario_id": row["usuario_id"]})
+        password_hash = await run_in_threadpool(hash_password, password)
+        conn.execute(text("UPDATE usuarios SET password_hash = :password_hash, senha_temp = NULL WHERE id = :usuario_id"), {"password_hash": password_hash, "usuario_id": row["usuario_id"]})
         conn.execute(text("UPDATE estudos_recuperacao_codigos SET usado = TRUE WHERE id = :id"), {"id": row["id"]})
     return JSONResponse({"success": True, "message": "Senha alterada com sucesso. Você já pode entrar."})
 

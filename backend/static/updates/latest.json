@@ -1,0 +1,11 @@
+{
+    "version":  "0.1.29",
+    "notes":  "Atualizacao da Central de Atendimento para a versao 0.1.29.",
+    "pub_date":  "2026-12-09T16:50:33.2465290Z",
+    "platforms":  {
+                      "windows-x86_64":  {
+                                             "url":  "https://portaldoacessos.taildbf5af.ts.net:8443/static/updates/Central-de-Atendimento-Operador_0.1.29_x64-setup.exe",
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVWFrZ1Z4MlJ2Ni9RaEo1elh4VzRBVUZwTlVnZXJCNFJ6S1lGNFJpelNOYkxOWXpVMXQ2Nkt5VlBEelgyTGVpZDZWcW1oSWNicjFIWURDT3VJa2FWK3ltZm9WMEVWRmdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODM1MDMyCWZpbGU6Q2VudHJhbCBkZSBBdGVuZGltZW50byBPcGVyYWRvcl8wLjEuMjlfeDY0LXNldHVwLmV4ZQpuYzZpNWc4NWZCL1ovMFY0S1hQd0o3TFRJUWZhNFRnY09pSjhLNE9oY3ZWM3pVUE55OHpVcVZaL1VVZkRsc0U1MUs4Vk5BVXdNT2k3emVHcWpxNEtBQT09Cg=="
+                                         }
+                  }
+}

@@ -3,6 +3,7 @@ uvicorn[standard]
 sqlmodel
 psycopg2-binary
 python-dotenv
+tzdata
 python-multipart
 jinja2
 pysnmp-lextudio

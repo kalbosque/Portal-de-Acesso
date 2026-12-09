@@ -45,9 +45,16 @@ def _calc_sla(prioridade: str) -> datetime:
 
 
 def _display_datetime(value: datetime) -> datetime:
-    """Converte timestamps UTC armazenados para o horário de Rondônia."""
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
+    """Exibe timestamps no horário de Rondônia.
+
+    Quando o driver retorna um timestamptz sem tzinfo, o PostgreSQL já o
+    formatou no fuso local do container. Tratar esse valor como UTC causaria
+    uma diferença de quatro horas na conversa.
+    """
+    # A tabela legada usa timestamp without time zone. O valor já representa
+    # o relógio local de Rondônia; remover qualquer tzinfo artificial impede
+    # a conversão indevida de 16:01 para 12:01.
+    value = value.replace(tzinfo=None).replace(tzinfo=DISPLAY_TIMEZONE)
     return value.astimezone(DISPLAY_TIMEZONE)
 
 

@@ -57,6 +57,12 @@ services:
     restart: unless-stopped
     ports:
       - "3001:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     environment:
       - DB_HOST=db
       - DB_NAME=sistema_impressao
@@ -64,10 +70,12 @@ services:
       - DB_PASS=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}
       - TZ=America/Porto_Velho
       - AGENT_API_KEY=${AGENT_API_KEY:?Defina AGENT_API_KEY no arquivo .env}
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY:?Defina EVOLUTION_API_KEY no arquivo .env}
+      - WHATSAPP_WEBHOOK_TOKEN=${WHATSAPP_WEBHOOK_TOKEN:-}
       - STUDY_ALLOWED_EMAIL=jkalbosque@gmail.com
       - STUDY_ADMIN_EMAILS=${STUDY_ADMIN_EMAILS:-jkalbosque@gmail.com}
       - STUDY_ACCESS_SECRET=${STUDY_ACCESS_SECRET:-}
-      - ATENDIMENTO_MULTIEMPRESA_ENABLED=${ATENDIMENTO_MULTIEMPRESA_ENABLED:-false}
+      - ATENDIMENTO_MULTIEMPRESA_ENABLED=${ATENDIMENTO_MULTIEMPRESA_ENABLED:-true}
       - SMTP_SERVER=${SMTP_SERVER:-}
       - SMTP_PORT=${SMTP_PORT:-587}
       - SMTP_USER=${SMTP_USER:-}
@@ -106,6 +114,8 @@ services:
       - DB_USER=root
       - DB_PASS=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}
       - TZ=America/Porto_Velho
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY:?Defina EVOLUTION_API_KEY no arquivo .env}
+      - WHATSAPP_WEBHOOK_TOKEN=${WHATSAPP_WEBHOOK_TOKEN:-}
       - ADMIN_EMAIL=admin@empresa.local
       - SMTP_SERVER=${SMTP_SERVER:-}
       - SMTP_PORT=${SMTP_PORT:-587}
@@ -115,6 +125,30 @@ services:
     volumes:
       - ./backend:/app
       - ./public_html:/app/public_html
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backup:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    command: ["/bin/sh", "/scripts/backup_daily.sh"]
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+      - POSTGRES_DB=sistema_impressao
+      - POSTGRES_USER=root
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
+      - BACKUP_TIMES=${BACKUP_TIMES:-12:00,18:00}
+      - TZ=America/Porto_Velho
+    volumes:
+      - ./public_html/backup_emergency.sh:/scripts/backup_daily.sh:ro
+      - type: bind
+        source: ${BACKUP_HOST_PATH:-./backups}
+        target: /backups
+      - ./public_html/uploads:/uploads:ro
+      - evolution_instances:/evolution_instances:ro
     depends_on:
       db:
         condition: service_healthy

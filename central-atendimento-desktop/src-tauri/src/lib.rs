@@ -1,7 +1,17 @@
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 use std::sync::Mutex;
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -90,21 +100,19 @@ fn trigger_message_alert(
         body_parts.push(context.join(" · "));
     }
     let body = body_parts.join("\n");
-    let app_title = concat!("Central de Atendimento v", env!("CARGO_PKG_VERSION"));
+    const APP_TITLE: &str = concat!("Central de Atendimento v", env!("CARGO_PKG_VERSION"));
+    const ALERT_TITLE: &str = concat!("NOVA MENSAGEM · Central de Atendimento v", env!("CARGO_PKG_VERSION"));
 
-    // Pisca a barra de tarefas sem forçar foco excessivo (reduz o impacto visual e o lag).
+    // Mantém o ícone da barra de tarefas piscando até o operador abrir/focar a janela.
     if let Some(window) = app.get_webview_window("main") {
-        let window_clone = window.clone();
-        std::thread::spawn(move || {
-            let flash_steps = ["NOVA MENSAGEM", app_title, app_title];
-            for title in flash_steps {
-                let _ = window_clone.set_title(title);
-                let _ = window_clone.request_user_attention(Some(tauri::UserAttentionType::Critical));
-                std::thread::sleep(std::time::Duration::from_millis(180));
-            }
-            let _ = window_clone.set_title(app_title);
-            let _ = window_clone.request_user_attention(None);
-        });
+        let is_focused = window.is_focused().unwrap_or(false);
+        let is_minimized = window.is_minimized().unwrap_or(false);
+        if !is_focused || is_minimized {
+            let _ = window.set_title(ALERT_TITLE);
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        } else {
+            let _ = window.set_title(APP_TITLE);
+        }
     }
 
     // Notificação nativa Windows (toast no canto da tela)
@@ -129,7 +137,7 @@ fn request_native_notification_permission(app: tauri::AppHandle) -> Result<Strin
 
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
-    app.restart();
+    app.exit(0);
 }
 
 struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
@@ -184,10 +192,65 @@ async fn install_update(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "Abrir Central", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
+            let tray_icon = app.default_window_icon().cloned();
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Central de Atendimento")
+                .show_menu_on_left_click(false);
+            if let Some(icon) = tray_icon {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }
+                    | TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => show_main_window(tray.app_handle()),
+                    _ => {}
+                })
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+
+            if let Some(window) = app.get_webview_window("main") {
+                let window_for_events = window.clone();
+                let _ = window.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        // Fechar a janela apenas a esconde; o Tauri continua
+                        // ativo na bandeja para receber novas mensagens.
+                        let _ = window_for_events.hide();
+                    }
+                    WindowEvent::Focused(true) => {
+                        let _ = window_for_events.request_user_attention(None);
+                        let _ = window_for_events.set_title(concat!(
+                            "Central de Atendimento v",
+                            env!("CARGO_PKG_VERSION")
+                        ));
+                    }
+                    _ => {}
+                });
+            }
+
             #[cfg(windows)]
             if register_windows_notification_identity() {
                 let result = app.notification()

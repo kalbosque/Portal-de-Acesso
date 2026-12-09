@@ -1,6 +1,6 @@
 [package]
 name = "central-atendimento-operador"
-version = "0.1.27"
+version = "0.1.29"
 description = "Aplicativo Windows da Central de Atendimento - Operador"
 authors = ["Atual RNC"]
 edition = "2021"
@@ -13,9 +13,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 serde_json = "1"
 

@@ -158,7 +158,11 @@
         {% if desktop_update_required %}
         <div class="rounded-3xl border border-amber-400/30 bg-amber-400/10 px-5 py-5 text-center">
             <p class="text-lg font-black text-amber-200">Atualização obrigatória</p>
-            <p class="mt-2 text-sm text-slate-300">Sua versão do aplicativo está desatualizada. Baixe a versão atual para continuar.</p>
+            <p class="mt-2 text-sm text-slate-300">Sua versão do aplicativo está desatualizada. Atualize para a versão <strong>v{{ desktop_latest_version|default('0.1.28') }}</strong> para continuar.</p>
+            <button type="button" id="btn-force-update" class="mt-4 w-full bg-gradient-to-r from-emerald-500 to-teal-700 text-white font-black uppercase text-xs tracking-[0.2em] py-4 rounded-3xl shadow-lg transition hover:brightness-110">
+                Atualizar agora
+            </button>
+            <p id="forceUpdateStatus" class="hidden mt-3 text-xs font-bold text-emerald-200"></p>
         </div>
         {% else %}
         <form id="loginForm" class="space-y-5">
@@ -183,7 +187,7 @@
         {% if not desktop_mode or desktop_update_required %}
         <a id="btn-download-app" href="/static/downloads/Central-de-Atendimento-Operador-latest.exe" download="Central-de-Atendimento-Operador-latest.exe" class="mt-5 flex items-center justify-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-400/5 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-emerald-200 transition hover:bg-emerald-400/15 focus:outline-none focus:ring-2 focus:ring-emerald-400" aria-label="Baixar versão atual do aplicativo da Central de Atendimento para Windows 64 bits">
             <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m0 0 4-4m-4 4-4-4m-3 8h14"></path></svg>
-            Baixar aplicativo para Windows (64 bits)
+            Baixar aplicativo para Windows (64 bits) · v{{ desktop_latest_version|default('0.1.28') }}
         </a>
         {% endif %}
 
@@ -195,6 +199,7 @@
 
 <script>
     const isTauriApp = !!(window.__TAURI_INTERNALS__ || window.__TAURI__);
+    const desktopUpdateRequired = {{ 'true' if desktop_update_required else 'false' }};
     const desktopMode = new URLSearchParams(window.location.search).get('desktop') === '1' || localStorage.getItem('central_atendimento_tauri') === '1' || isTauriApp;
     const desktopModeInput = document.getElementById('desktopModeInput');
     if (desktopModeInput) {
@@ -202,7 +207,54 @@
     }
     if (desktopMode) {
         try { localStorage.setItem('central_atendimento_tauri', '1'); } catch (_) {}
-        document.getElementById('btn-download-app')?.remove();
+        if (!desktopUpdateRequired) {
+            document.getElementById('btn-download-app')?.remove();
+        }
+    }
+
+    function triggerDesktopInstallerDownload() {
+        const link = document.createElement('a');
+        link.style.display = 'none';
+        link.href = '/static/downloads/Central-de-Atendimento-Operador-latest.exe';
+        link.download = 'Central-de-Atendimento-Operador-latest.exe';
+        document.body.appendChild(link);
+        link.click();
+        window.setTimeout(() => link.remove(), 1500);
+    }
+
+    const forceUpdateBtn = document.getElementById('btn-force-update');
+    if (forceUpdateBtn) {
+        forceUpdateBtn.addEventListener('click', async () => {
+            const statusEl = document.getElementById('forceUpdateStatus');
+            const invoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+            forceUpdateBtn.disabled = true;
+            forceUpdateBtn.textContent = 'Baixando atualização...';
+            if (statusEl) {
+                statusEl.classList.remove('hidden');
+                statusEl.textContent = 'Preparando atualização do aplicativo...';
+            }
+            let nativeSucceeded = false;
+            if (typeof invoke === 'function') {
+                try {
+                    const available = await Promise.race([
+                        invoke('fetch_update'),
+                        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+                    ]);
+                    if (available) {
+                        await invoke('install_update');
+                        nativeSucceeded = true;
+                    }
+                } catch (_) {}
+            }
+            if (!nativeSucceeded) {
+                triggerDesktopInstallerDownload();
+                forceUpdateBtn.disabled = false;
+                forceUpdateBtn.textContent = 'Baixar instalador novamente';
+                if (statusEl) {
+                    statusEl.textContent = 'Instalador baixado! Abra "Central-de-Atendimento-Operador-latest.exe" na pasta Downloads para concluir.';
+                }
+            }
+        });
     }
 
     function togglePass(id, btn) {
@@ -210,7 +262,8 @@
         input.type = input.type === 'password' ? 'text' : 'password';
     }
 
-    document.getElementById('loginForm').onsubmit = async (e) => {
+    const loginForm = document.getElementById('loginForm');
+    if (loginForm) loginForm.onsubmit = async (e) => {
         e.preventDefault();
         const msg = document.getElementById('loginMsg');
         if (msg) {
