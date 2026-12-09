@@ -304,13 +304,21 @@ CONFIG_FILE = os.path.join(_BASE_DIR, "public_html", "includes", "config.json")
 # ─── Helpers para Configuração e Integração com Evolution API ────────────────
 
 def get_whatsapp_config():
+    config = {}
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
-                return json.load(f)
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    config = loaded
         except Exception as e:
             print(f"[api_whatsapp] Erro ao ler config.json: {e}")
-    return {}
+    config["WHATSAPP_WEBHOOK_TOKEN"] = (
+        os.getenv("WHATSAPP_WEBHOOK_TOKEN")
+        or os.getenv("EVOLUTION_API_KEY")
+        or config.get("WHATSAPP_WEBHOOK_TOKEN", "")
+    )
+    return config
 
 
 def user_can_access_instance(request: Request, instance: Optional[str]) -> bool:
@@ -1344,6 +1352,8 @@ def _save_incoming_media(message_obj: dict, message_key: dict, instance: str, me
                         raw_media = res_json["base64"]
                     else:
                         raw_media = _find_base64(res_json, media_kind)
+                else:
+                    print(f"[Webhook] getBase64FromMediaMessage falhou ({media_kind}, inst={resolved}): HTTP {response.status_code}")
 
                 # Fallback para downloadMediaMessage caso getBase64 não resolva
                 if not raw_media:
@@ -1361,6 +1371,8 @@ def _save_incoming_media(message_obj: dict, message_key: dict, instance: str, me
                             content_type = response_down.headers.get("content-type", "image/jpeg")
                             if response_down.content:
                                 raw_media = f"data:{content_type};base64,{base64.b64encode(response_down.content).decode('utf-8')}"
+                    else:
+                        print(f"[Webhook] downloadMediaMessage falhou ({media_kind}, inst={resolved}): HTTP {response_down.status_code}")
             except Exception as exc:
                 print(f"[Webhook] Falha ao obter mídia {media_kind}: {exc}")
 

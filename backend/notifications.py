@@ -10,11 +10,27 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 WHATSAPP_NUMBER = os.getenv("WHATSAPP_NUMBER") # Numero destino
 
 def get_config():
-    try:
-        with open("config.json", "r", encoding="utf-8") as f:
-            return json.load(f)
-    except:
-        return {}
+    config = {}
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (
+        os.path.join(base_dir, "public_html", "includes", "config.json"),
+        "config.json",
+    ):
+        if os.path.exists(candidate):
+            try:
+                with open(candidate, "r", encoding="utf-8-sig") as f:
+                    loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        config = loaded
+                break
+            except Exception:
+                pass
+    config["WHATSAPP_WEBHOOK_TOKEN"] = (
+        os.getenv("WHATSAPP_WEBHOOK_TOKEN")
+        or os.getenv("EVOLUTION_API_KEY")
+        or config.get("WHATSAPP_WEBHOOK_TOKEN", "")
+    )
+    return config
 
 def send_alert(message: str) -> bool:
     """
