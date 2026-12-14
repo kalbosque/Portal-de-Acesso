@@ -1362,7 +1362,11 @@
     }
 
     async function deleteAtalho(id) {
-        if (confirm('Deseja excluir?')) {
+        if (await appConfirm('Deseja excluir este atalho?', {
+            title: 'Excluir atalho',
+            confirmText: 'Excluir',
+            danger: true
+        })) {
             const res = await fetch(`/api/tickets/atalhos/${id}`, { method: 'DELETE' });
             if (res.ok) location.reload();
         }

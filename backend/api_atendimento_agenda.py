@@ -3,8 +3,8 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Body, HTTPException, Request
-from sqlalchemy import text
+from fastapi import APIRouter, Body, HTTPException, Query, Request
+from sqlalchemy import and_, func, or_, text
 from sqlmodel import Session, select
 
 import api_whatsapp
@@ -12,7 +12,7 @@ from atendimento_tenant_context import is_enabled as atendimento_multiempresa_en
 from atendimento_tenant_context import resolve_context, tenant_id_for_instance
 from auth_utils import get_signed_cookie
 from database import engine
-from models import AtendimentoAgendaConfig, AtendimentoAgendamento, MensagemWhatsAppAgendada
+from models import AtendimentoAgendaColaborador, AtendimentoAgendaConfig, AtendimentoAgendamento, MensagemWhatsAppAgendada
 
 router = APIRouter(prefix="/api/atendimento/agenda", tags=["Agenda do Atendimento"])
 SETTING_KEY = "ATENDIMENTO_AGENDAMENTOS_ENABLED"
@@ -174,7 +174,13 @@ def _available_slots(
     return slots
 
 
-def _booked_starts(session: Session, day: date, tenant_id: Optional[int]) -> list[datetime]:
+def _booked_starts(
+    session: Session,
+    day: date,
+    tenant_id: Optional[int],
+    collaborator_id: Optional[int] = None,
+    exclude_appointment_id: Optional[int] = None,
+) -> list[datetime]:
     start_utc, end_utc = _day_bounds_utc(day)
     query = select(AtendimentoAgendamento.data_hora).where(
         AtendimentoAgendamento.status == "agendado",
@@ -183,6 +189,15 @@ def _booked_starts(session: Session, day: date, tenant_id: Optional[int]) -> lis
     ).order_by(AtendimentoAgendamento.data_hora)
     if tenant_id is not None:
         query = query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
+    if collaborator_id is not None:
+        query = query.where(
+            or_(
+                AtendimentoAgendamento.colaborador_id == collaborator_id,
+                AtendimentoAgendamento.colaborador_id.is_(None),
+            )
+        )
+    if exclude_appointment_id is not None:
+        query = query.where(AtendimentoAgendamento.id != exclude_appointment_id)
     return list(session.exec(query).all())
 
 
@@ -220,6 +235,32 @@ def _tenant_id(request: Request, instance: Optional[str] = None) -> Optional[int
     return tenant_id
 
 
+def _require_agenda_company(request: Request, tenant_id: Optional[int]) -> None:
+    if atendimento_multiempresa_enabled() and tenant_id is None:
+        raise HTTPException(status_code=400, detail="Selecione uma empresa para gerenciar colaboradores.")
+    if get_signed_cookie(request, "user_role", "") == "admin":
+        return
+    context = resolve_context(request)
+    if context.tenant_id != tenant_id or not api_whatsapp._can_edit_identity(request):
+        raise HTTPException(status_code=403, detail="Sem permissão para gerenciar colaboradores desta empresa.")
+
+
+def _active_agenda_collaborator(
+    session: Session,
+    collaborator_id: int,
+    tenant_id: Optional[int],
+) -> Optional[AtendimentoAgendaColaborador]:
+    query = select(AtendimentoAgendaColaborador).where(
+        AtendimentoAgendaColaborador.id == collaborator_id,
+        AtendimentoAgendaColaborador.ativo.is_(True),
+    )
+    if tenant_id is None:
+        query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id.is_(None))
+    else:
+        query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id == tenant_id)
+    return session.exec(query).first()
+
+
 def _parse_future_datetime(value: object) -> datetime:
     raw = str(value or "").strip()
     if not raw:
@@ -237,7 +278,7 @@ def _parse_future_datetime(value: object) -> datetime:
     return parsed
 
 
-def _serialize_appointment(item: AtendimentoAgendamento) -> dict:
+def _serialize_appointment(item: AtendimentoAgendamento, colaborador_nome: Optional[str] = None) -> dict:
     return {
         "id": item.id,
         "nome_cliente": item.nome_cliente,
@@ -247,6 +288,8 @@ def _serialize_appointment(item: AtendimentoAgendamento) -> dict:
         "observacao": item.observacao,
         "status": item.status,
         "criado_por": item.criado_por,
+        "colaborador_id": item.colaborador_id,
+        "colaborador_nome": colaborador_nome or item.colaborador_nome,
     }
 
 
@@ -265,30 +308,291 @@ def _serialize_message(item: MensagemWhatsAppAgendada) -> dict:
 
 
 @router.get("")
-def get_agenda(request: Request):
+def get_agenda(
+    request: Request,
+    data_inicio: Optional[date] = None,
+    data_fim: Optional[date] = None,
+    appointments_page: int = Query(1, ge=1),
+    messages_page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+):
     api_whatsapp._require_atendimento_access(request)
-    config = api_whatsapp.get_whatsapp_config()
     tenant_id = _tenant_id(request)
     tenant_settings = get_agenda_settings(tenant_id=tenant_id)
+    if data_inicio and data_fim and data_inicio > data_fim:
+        raise HTTPException(status_code=400, detail="A data inicial não pode ser posterior à data final.")
 
     with Session(engine) as session:
-        appointments_query = select(AtendimentoAgendamento).order_by(AtendimentoAgendamento.data_hora.desc()).limit(200)
-        messages_query = select(MensagemWhatsAppAgendada).order_by(MensagemWhatsAppAgendada.data_hora.desc()).limit(200)
+        appointment_filters = []
+        message_filters = []
         if tenant_id is not None:
-            appointments_query = appointments_query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
-            messages_query = messages_query.where(MensagemWhatsAppAgendada.empresa_atendimento_id == tenant_id)
+            appointment_filters.append(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
+            message_filters.append(MensagemWhatsAppAgendada.empresa_atendimento_id == tenant_id)
+        if data_inicio:
+            start_utc = _day_bounds_utc(data_inicio)[0]
+            appointment_filters.append(AtendimentoAgendamento.data_hora >= start_utc)
+            message_filters.append(MensagemWhatsAppAgendada.data_hora >= start_utc)
+        if data_fim:
+            end_utc = _day_bounds_utc(data_fim + timedelta(days=1))[0]
+            appointment_filters.append(AtendimentoAgendamento.data_hora < end_utc)
+            message_filters.append(MensagemWhatsAppAgendada.data_hora < end_utc)
+
+        appointments_total = session.exec(
+            select(func.count(AtendimentoAgendamento.id)).where(*appointment_filters)
+        ).one()
+        messages_total = session.exec(
+            select(func.count(MensagemWhatsAppAgendada.id)).where(*message_filters)
+        ).one()
+        appointments_page = min(appointments_page, max(1, (appointments_total + page_size - 1) // page_size))
+        messages_page = min(messages_page, max(1, (messages_total + page_size - 1) // page_size))
+        appointments_query = (
+            select(
+                AtendimentoAgendamento,
+                func.coalesce(AtendimentoAgendaColaborador.nome, AtendimentoAgendamento.colaborador_nome),
+            )
+            .outerjoin(
+                AtendimentoAgendaColaborador,
+                and_(
+                    AtendimentoAgendamento.colaborador_id == AtendimentoAgendaColaborador.id,
+                    AtendimentoAgendamento.empresa_atendimento_id.is_not_distinct_from(
+                        AtendimentoAgendaColaborador.empresa_atendimento_id
+                    ),
+                ),
+            )
+            .where(*appointment_filters)
+            .order_by(AtendimentoAgendamento.data_hora.desc(), AtendimentoAgendamento.id.desc())
+            .offset((appointments_page - 1) * page_size)
+            .limit(page_size)
+        )
+        messages_query = (
+            select(MensagemWhatsAppAgendada)
+            .where(*message_filters)
+            .order_by(MensagemWhatsAppAgendada.data_hora.desc(), MensagemWhatsAppAgendada.id.desc())
+            .offset((messages_page - 1) * page_size)
+            .limit(page_size)
+        )
         appointments = session.exec(appointments_query).all()
         messages = session.exec(messages_query).all()
 
     return {
         "enabled": bool(tenant_settings.get("enabled", False)),
-        "appointments": [_serialize_appointment(item) for item in appointments],
+        "appointments": [_serialize_appointment(item, collaborator_name) for item, collaborator_name in appointments],
         "messages": [_serialize_message(item) for item in messages],
+        "appointments_total": appointments_total,
+        "messages_total": messages_total,
+        "appointments_page": appointments_page,
+        "messages_page": messages_page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/collaborators")
+def get_agenda_collaborators(request: Request):
+    api_whatsapp._require_atendimento_access(request)
+    tenant_id = _tenant_id(request)
+    if atendimento_multiempresa_enabled() and tenant_id is None:
+        return {"collaborators": [], "requires_tenant_selection": True}
+
+    with Session(engine) as session:
+        query = select(AtendimentoAgendaColaborador).order_by(AtendimentoAgendaColaborador.nome)
+        if tenant_id is None:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id.is_(None))
+        else:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id == tenant_id)
+        collaborators = session.exec(query).all()
+
+    return {
+        "collaborators": [
+            {"id": item.id, "nome": item.nome, "ativo": item.ativo}
+            for item in collaborators
+        ],
+        "requires_tenant_selection": False,
+    }
+
+
+def listar_colaboradores_agenda(tenant_id: Optional[int] = None) -> list[AtendimentoAgendaColaborador]:
+    if atendimento_multiempresa_enabled() and tenant_id is None:
+        return []
+    with Session(engine) as session:
+        query = select(AtendimentoAgendaColaborador).where(AtendimentoAgendaColaborador.ativo.is_(True))
+        if tenant_id is None:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id.is_(None))
+        else:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id == tenant_id)
+        return list(session.exec(query.order_by(AtendimentoAgendaColaborador.nome)).all())
+
+
+@router.post("/collaborators")
+def create_agenda_collaborator(request: Request, payload: dict = Body(...)):
+    api_whatsapp._require_atendimento_access(request)
+    tenant_id = _tenant_id(request)
+    _require_agenda_company(request, tenant_id)
+
+    name = str(payload.get("nome") or "").strip()
+    if not name or len(name) > 180:
+        raise HTTPException(status_code=400, detail="Informe o nome do colaborador (até 180 caracteres).")
+
+    with Session(engine) as session:
+        query = select(AtendimentoAgendaColaborador).where(
+            func.lower(func.trim(AtendimentoAgendaColaborador.nome)) == name.lower()
+        )
+        if tenant_id is None:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id.is_(None))
+        else:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id == tenant_id)
+        existing = session.exec(query).first()
+        if existing:
+            if existing.ativo:
+                raise HTTPException(status_code=409, detail="Já existe um colaborador com esse nome.")
+            existing.ativo = True
+            session.add(existing)
+            session.commit()
+            return {"success": True, "collaborator": {"id": existing.id, "nome": existing.nome, "ativo": True}}
+
+        item = AtendimentoAgendaColaborador(
+            nome=name,
+            empresa_atendimento_id=tenant_id,
+            ativo=True,
+        )
+        session.add(item)
+        session.commit()
+        session.refresh(item)
+    return {"success": True, "collaborator": {"id": item.id, "nome": item.nome, "ativo": item.ativo}}
+
+
+@router.post("/collaborators/{collaborator_id}/status")
+def update_agenda_collaborator_status(
+    collaborator_id: int,
+    request: Request,
+    payload: dict = Body(...),
+):
+    api_whatsapp._require_atendimento_access(request)
+    tenant_id = _tenant_id(request)
+    _require_agenda_company(request, tenant_id)
+    active = payload.get("ativo")
+    if not isinstance(active, bool):
+        raise HTTPException(status_code=400, detail="Informe se o colaborador está ativo.")
+
+    with Session(engine) as session:
+        query = select(AtendimentoAgendaColaborador).where(AtendimentoAgendaColaborador.id == collaborator_id)
+        if tenant_id is None:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id.is_(None))
+        else:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id == tenant_id)
+        item = session.exec(query).first()
+        if not item:
+            raise HTTPException(status_code=404, detail="Colaborador não encontrado.")
+        item.ativo = active
+        session.add(item)
+        session.commit()
+    return {"success": True, "ativo": active}
+
+
+@router.delete("/collaborators/{collaborator_id}")
+def delete_agenda_collaborator(collaborator_id: int, request: Request):
+    api_whatsapp._require_atendimento_access(request)
+    tenant_id = _tenant_id(request)
+    _require_agenda_company(request, tenant_id)
+    tenant_filter = (
+        AtendimentoAgendamento.empresa_atendimento_id == tenant_id
+        if tenant_id is not None
+        else AtendimentoAgendamento.empresa_atendimento_id.is_(None)
+    )
+
+    with Session(engine) as session:
+        query = select(AtendimentoAgendaColaborador).where(AtendimentoAgendaColaborador.id == collaborator_id)
+        if tenant_id is None:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id.is_(None))
+        else:
+            query = query.where(AtendimentoAgendaColaborador.empresa_atendimento_id == tenant_id)
+        collaborator = session.exec(query).first()
+        if not collaborator:
+            raise HTTPException(status_code=404, detail="Colaborador não encontrado.")
+
+        assigned_appointments = session.exec(
+            select(AtendimentoAgendamento).where(
+                AtendimentoAgendamento.colaborador_id == collaborator_id,
+                tenant_filter,
+            )
+        ).all()
+        for appointment in assigned_appointments:
+            appointment.colaborador_nome = collaborator.nome
+            appointment.colaborador_id = None
+            session.add(appointment)
+
+        session.flush()
+        session.delete(collaborator)
+        session.commit()
+    return {"success": True}
+
+
+@router.post("/appointments/{appointment_id}/collaborator")
+def assign_appointment_collaborator(
+    appointment_id: int,
+    request: Request,
+    payload: dict = Body(...),
+):
+    api_whatsapp._require_atendimento_access(request)
+    tenant_id = _tenant_id(request)
+    if atendimento_multiempresa_enabled() and tenant_id is None:
+        raise HTTPException(status_code=400, detail="Selecione uma empresa antes de atribuir o colaborador.")
+
+    collaborator_id = payload.get("colaborador_id")
+    if collaborator_id in (None, ""):
+        collaborator_id = None
+    else:
+        try:
+            collaborator_id = int(collaborator_id)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Colaborador inválido.") from exc
+
+    with Session(engine) as session:
+        item = session.get(AtendimentoAgendamento, appointment_id)
+        if not item or (tenant_id is not None and item.empresa_atendimento_id != tenant_id):
+            raise HTTPException(status_code=404, detail="Agendamento não encontrado.")
+        if item.status != "agendado":
+            raise HTTPException(status_code=409, detail="Não é possível alterar o colaborador de um agendamento cancelado.")
+
+        collaborator = None
+        if collaborator_id is not None:
+            collaborator = _active_agenda_collaborator(session, collaborator_id, tenant_id)
+            if not collaborator:
+                raise HTTPException(status_code=404, detail="Colaborador ativo não encontrado nesta empresa.")
+
+        local_slot = item.data_hora.astimezone(_local_timezone())
+        settings = get_agenda_settings(tenant_id=tenant_id)
+        booked = _booked_starts(
+            session,
+            local_slot.date(),
+            tenant_id,
+            collaborator_id,
+            exclude_appointment_id=appointment_id,
+        )
+        available_slots = _available_slots(local_slot.date(), booked, settings=settings)
+        if local_slot.strftime("%H:%M") not in available_slots:
+            raise HTTPException(
+                status_code=409,
+                detail="O colaborador já possui um atendimento neste horário.",
+            )
+
+        item.colaborador_id = collaborator.id if collaborator else None
+        item.colaborador_nome = collaborator.nome if collaborator else None
+        session.add(item)
+        session.commit()
+        session.refresh(item)
+    return {
+        "success": True,
+        "appointment": _serialize_appointment(item, collaborator.nome if collaborator else None),
     }
 
 
 @router.get("/calendar")
-def get_agenda_calendar(request: Request, year: int, month: int):
+def get_agenda_calendar(
+    request: Request,
+    year: int,
+    month: int,
+    collaborator_id: Optional[int] = None,
+):
     api_whatsapp._require_atendimento_access(request)
     if year < 2000 or year > 2100 or month < 1 or month > 12:
         raise HTTPException(status_code=400, detail="Mês ou ano inválido.")
@@ -298,6 +602,8 @@ def get_agenda_calendar(request: Request, year: int, month: int):
     start_utc, _ = _day_bounds_utc(first_day)
     end_utc, _ = _day_bounds_utc(next_month)
     tenant_id = _tenant_id(request)
+    if collaborator_id is not None and atendimento_multiempresa_enabled() and tenant_id is None:
+        raise HTTPException(status_code=400, detail="Selecione uma empresa antes de consultar a disponibilidade.")
     query = select(AtendimentoAgendamento).where(
         AtendimentoAgendamento.status == "agendado",
         AtendimentoAgendamento.data_hora >= start_utc,
@@ -305,8 +611,17 @@ def get_agenda_calendar(request: Request, year: int, month: int):
     ).order_by(AtendimentoAgendamento.data_hora)
     if tenant_id is not None:
         query = query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
+    if collaborator_id is not None:
+        query = query.where(
+            or_(
+                AtendimentoAgendamento.colaborador_id == collaborator_id,
+                AtendimentoAgendamento.colaborador_id.is_(None),
+            )
+        )
 
     with Session(engine) as session:
+        if collaborator_id is not None and not _active_agenda_collaborator(session, collaborator_id, tenant_id):
+            raise HTTPException(status_code=404, detail="Colaborador ativo não encontrado nesta empresa.")
         booked_starts = session.exec(query).all()
 
     local_tz = _local_timezone()
@@ -512,6 +827,14 @@ def create_appointment(request: Request, payload: dict = Body(...)):
     phone = re.sub(r"\D", "", str(payload.get("telefone") or ""))
     title = str(payload.get("titulo") or "").strip()
     notes = str(payload.get("observacao") or "").strip() or None
+    collaborator_id = payload.get("colaborador_id")
+    if collaborator_id in (None, ""):
+        collaborator_id = None
+    else:
+        try:
+            collaborator_id = int(collaborator_id)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Colaborador inválido.") from exc
     if not name or len(name) > 180:
         raise HTTPException(status_code=400, detail="Informe o nome do cliente (até 180 caracteres).")
     if len(phone) < 8 or len(phone) > 32:
@@ -524,14 +847,20 @@ def create_appointment(request: Request, payload: dict = Body(...)):
     scheduled_at = _parse_future_datetime(payload.get("data_hora"))
     settings = get_agenda_settings(tenant_id=tenant_id)
     with Session(engine) as session:
+        collaborator = None
+        if collaborator_id is not None:
+            collaborator = _active_agenda_collaborator(session, collaborator_id, tenant_id)
+            if not collaborator:
+                raise HTTPException(status_code=404, detail="Colaborador ativo não encontrado nesta empresa.")
         local_slot = scheduled_at.astimezone(_local_timezone())
         available_slots = _available_slots(
             local_slot.date(),
-            _booked_starts(session, local_slot.date(), tenant_id),
+            _booked_starts(session, local_slot.date(), tenant_id, collaborator_id),
             settings=settings,
         )
         if local_slot.strftime("%H:%M") not in available_slots:
             raise HTTPException(status_code=409, detail="Esse horário não está mais disponível. Atualize o calendário e escolha outro horário.")
+
         item = AtendimentoAgendamento(
             nome_cliente=name,
             telefone=phone,
@@ -540,11 +869,16 @@ def create_appointment(request: Request, payload: dict = Body(...)):
             observacao=notes,
             criado_por=get_signed_cookie(request, "user_name", "Desconhecido"),
             empresa_atendimento_id=tenant_id,
+            colaborador_id=collaborator.id if collaborator else None,
+            colaborador_nome=collaborator.nome if collaborator else None,
         )
         session.add(item)
         session.commit()
         session.refresh(item)
-    return {"success": True, "appointment": _serialize_appointment(item)}
+    return {
+        "success": True,
+        "appointment": _serialize_appointment(item, collaborator.nome if collaborator else None),
+    }
 
 
 @router.post("/appointments/{appointment_id}/cancel")
@@ -675,7 +1009,11 @@ def process_due_messages() -> None:
             print(f"[AGENDA] Falha ao enviar mensagem agendada #{message_id}: {error or 'API do WhatsApp recusou o envio.'}")
 
 
-def proximos_horarios_formatados(dias_desejados: int = 3, tenant_id: Optional[int] = None) -> str:
+def proximos_horarios_formatados(
+    dias_desejados: int = 3,
+    tenant_id: Optional[int] = None,
+    collaborator_id: Optional[int] = None,
+) -> str:
     settings = get_agenda_settings(tenant_id=tenant_id)
     local_tz = _local_timezone()
     now_utc = datetime.now(timezone.utc)
@@ -688,7 +1026,7 @@ def proximos_horarios_formatados(dias_desejados: int = 3, tenant_id: Optional[in
     with Session(engine) as session:
         for offset in range(0, 10):
             dia = hoje + timedelta(days=offset)
-            booked = _booked_starts(session, dia, tenant_id)
+            booked = _booked_starts(session, dia, tenant_id, collaborator_id)
             slots = _available_slots(dia, booked, now_utc, settings)
             if slots:
                 if dia == hoje:
@@ -709,7 +1047,11 @@ def proximos_horarios_formatados(dias_desejados: int = 3, tenant_id: Optional[in
     return "\n".join(dias_encontrados)
 
 
-def proximos_horarios_interativos(dias_desejados: int = 3, tenant_id: Optional[int] = None) -> list[dict]:
+def proximos_horarios_interativos(
+    dias_desejados: int = 3,
+    tenant_id: Optional[int] = None,
+    collaborator_id: Optional[int] = None,
+) -> list[dict]:
     """Retorna os horários livres em formato próprio para uma lista clicável."""
     settings = get_agenda_settings(tenant_id=tenant_id)
     local_tz = _local_timezone()
@@ -721,7 +1063,7 @@ def proximos_horarios_interativos(dias_desejados: int = 3, tenant_id: Optional[i
     with Session(engine) as session:
         for offset in range(0, 10):
             dia = hoje + timedelta(days=offset)
-            booked = _booked_starts(session, dia, tenant_id)
+            booked = _booked_starts(session, dia, tenant_id, collaborator_id)
             slots = _available_slots(dia, booked, now_utc, settings)
             if not slots:
                 continue
@@ -744,6 +1086,7 @@ def agendar_horario_bot(
     hora_str: str,
     servico: str,
     tenant_id: Optional[int] = None,
+    collaborator_id: Optional[int] = None,
 ) -> tuple[bool, str, Optional[datetime]]:
     settings = get_agenda_settings(tenant_id=tenant_id)
     local_tz = _local_timezone()
@@ -781,16 +1124,13 @@ def agendar_horario_bot(
         return False, "Esse horário já passou. Por favor, escolha uma data e horário futuros.", None
 
     with Session(engine) as session:
-        existing_query = select(AtendimentoAgendamento).where(
-            AtendimentoAgendamento.status == "agendado",
-            AtendimentoAgendamento.data_hora == dt_utc,
-        )
-        if tenant_id is not None:
-            existing_query = existing_query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
-        if session.exec(existing_query).first():
-            return False, "Esse horário já foi reservado. Escolha outro horário disponível.", None
+        collaborator = None
+        if collaborator_id is not None:
+            collaborator = _active_agenda_collaborator(session, collaborator_id, tenant_id)
+            if not collaborator:
+                return False, "O colaborador escolhido não está mais disponível. Digite 1 para escolher novamente.", None
 
-        booked = _booked_starts(session, data_agendamento, tenant_id)
+        booked = _booked_starts(session, data_agendamento, tenant_id, collaborator_id)
         slots = _available_slots(data_agendamento, booked, now_utc, settings)
         hora_fmt = horario.strftime("%H:%M")
         if hora_fmt not in slots:
@@ -804,6 +1144,8 @@ def agendar_horario_bot(
             observacao="Agendado automaticamente pelo Robô WhatsApp",
             criado_por="Robô WhatsApp",
             empresa_atendimento_id=tenant_id,
+            colaborador_id=collaborator.id if collaborator else None,
+            colaborador_nome=collaborator.nome if collaborator else None,
         )
         session.add(agendamento)
         session.commit()
@@ -816,21 +1158,39 @@ def consultar_agendamentos_cliente(
     tenant_id: Optional[int] = None,
 ) -> list[dict]:
     clean_phone = re.sub(r"\D", "", telefone)
+    if atendimento_multiempresa_enabled() and tenant_id is None:
+        return []
     last_digits = clean_phone[-8:] if len(clean_phone) >= 8 else clean_phone
     local_tz = _local_timezone()
     now_utc = datetime.now(timezone.utc)
 
     with Session(engine) as session:
-        query = select(AtendimentoAgendamento).where(
-            AtendimentoAgendamento.status == "agendado",
-            AtendimentoAgendamento.data_hora >= now_utc,
-        ).order_by(AtendimentoAgendamento.data_hora)
+        query = (
+            select(
+                AtendimentoAgendamento,
+                func.coalesce(AtendimentoAgendaColaborador.nome, AtendimentoAgendamento.colaborador_nome),
+            )
+            .outerjoin(
+                AtendimentoAgendaColaborador,
+                and_(
+                    AtendimentoAgendamento.colaborador_id == AtendimentoAgendaColaborador.id,
+                    AtendimentoAgendamento.empresa_atendimento_id.is_not_distinct_from(
+                        AtendimentoAgendaColaborador.empresa_atendimento_id
+                    ),
+                ),
+            )
+            .where(
+                AtendimentoAgendamento.status == "agendado",
+                AtendimentoAgendamento.data_hora >= now_utc,
+            )
+            .order_by(AtendimentoAgendamento.data_hora)
+        )
         if tenant_id is not None:
             query = query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
 
         items = session.exec(query).all()
         result = []
-        for it in items:
+        for it, collaborator_name in items:
             it_phone = re.sub(r"\D", "", it.telefone or "")
             if it_phone.endswith(last_digits) or last_digits.endswith(it_phone):
                 local_dt = it.data_hora.astimezone(local_tz)
@@ -840,8 +1200,62 @@ def consultar_agendamentos_cliente(
                     "titulo": it.titulo,
                     "data": local_dt.strftime("%d/%m/%Y"),
                     "hora": local_dt.strftime("%H:%M"),
+                    "colaborador_nome": collaborator_name,
                 })
         return result
+
+
+def consultar_historico_agendamentos_cliente(
+    telefone: str,
+    tenant_id: Optional[int] = None,
+    limit: int = 10,
+) -> list[dict]:
+    clean_phone = re.sub(r"\D", "", telefone)
+    if len(clean_phone) < 8 or (atendimento_multiempresa_enabled() and tenant_id is None):
+        return []
+    now_utc = datetime.now(timezone.utc)
+    local_tz = _local_timezone()
+
+    with Session(engine) as session:
+        query = (
+            select(
+                AtendimentoAgendamento,
+                func.coalesce(AtendimentoAgendaColaborador.nome, AtendimentoAgendamento.colaborador_nome),
+            )
+            .outerjoin(
+                AtendimentoAgendaColaborador,
+                and_(
+                    AtendimentoAgendamento.colaborador_id == AtendimentoAgendaColaborador.id,
+                    AtendimentoAgendamento.empresa_atendimento_id.is_not_distinct_from(
+                        AtendimentoAgendaColaborador.empresa_atendimento_id
+                    ),
+                ),
+            )
+            .where(
+                AtendimentoAgendamento.telefone == clean_phone,
+                or_(
+                    AtendimentoAgendamento.data_hora < now_utc,
+                    AtendimentoAgendamento.status == "cancelado",
+                ),
+            )
+            .order_by(AtendimentoAgendamento.data_hora.desc(), AtendimentoAgendamento.id.desc())
+            .limit(max(1, min(int(limit), 10)))
+        )
+        if tenant_id is not None:
+            query = query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
+        items = session.exec(query).all()
+
+    return [
+        {
+            "id": item.id,
+            "titulo": item.titulo,
+            "data": item.data_hora.astimezone(local_tz).strftime("%d/%m/%Y"),
+            "hora": item.data_hora.astimezone(local_tz).strftime("%H:%M"),
+            "status": item.status,
+            "colaborador_nome": collaborator_name,
+        }
+        for item, collaborator_name in items
+    ]
 
 
 def localizar_agendamentos_cliente(
@@ -930,19 +1344,15 @@ def remarcar_agendamento_cliente(
         if item.status != "agendado":
             return False, "Esse agendamento já não está ativo.", None
 
-        duplicate_query = select(AtendimentoAgendamento).where(
-            AtendimentoAgendamento.status == "agendado",
-            AtendimentoAgendamento.data_hora == dt_utc,
-            AtendimentoAgendamento.id != appointment_id,
+        booked = _booked_starts(
+            session,
+            data_nova,
+            tenant_id,
+            item.colaborador_id,
+            exclude_appointment_id=appointment_id,
         )
-        if tenant_id is not None:
-            duplicate_query = duplicate_query.where(AtendimentoAgendamento.empresa_atendimento_id == tenant_id)
-        if session.exec(duplicate_query).first():
-            return False, "Esse horário já está reservado. Escolha outro horário.", None
-
-        booked = [value for value in _booked_starts(session, data_nova, tenant_id) if value != item.data_hora]
         if hora_nova.strftime("%H:%M") not in _available_slots(data_nova, booked, now_utc, settings):
-            return False, "Esse horário não está disponível. Escolha outro horário.", None
+            return False, "Esse horário não está disponível para o colaborador escolhido. Escolha outro horário.", None
         item.data_hora = dt_utc
         session.add(item)
         session.commit()

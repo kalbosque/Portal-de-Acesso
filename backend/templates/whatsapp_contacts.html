@@ -281,7 +281,11 @@ function openNewContact(contact = null) { editingContactId = contact?.local ? co
 function closeNewContact() { editingContactId = null; const modal = document.getElementById('new-contact-modal'); modal.classList.add('hidden'); modal.classList.remove('flex'); }
 async function deleteLocalContact(contactId) {
     if (!contactId) return;
-    const confirmed = window.confirm('Deseja excluir este contato local?');
+    const confirmed = await appConfirm('Deseja excluir este contato local?', {
+        title: 'Excluir contato',
+        confirmText: 'Excluir',
+        danger: true
+    });
     if (!confirmed) return;
     try {
         const res = await fetch(`/api/whatsapp/contacts/local/${contactId}`, { method: 'DELETE', credentials: 'include' });

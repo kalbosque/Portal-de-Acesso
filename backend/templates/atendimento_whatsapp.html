@@ -2920,7 +2920,10 @@
 
     async function reabrirAtendimentoCard(ticketId, event) {
         event?.stopPropagation();
-        if (!confirm('Reabrir este atendimento?')) return;
+        if (!await appConfirm('Reabrir este atendimento?', {
+            title: 'Reabrir atendimento',
+            confirmText: 'Reabrir'
+        })) return;
         const form = new FormData();
         form.append('id', ticketId);
         try {
@@ -4218,7 +4221,11 @@
     });
 
     async function excluirMensagem(messageId) {
-        if (!confirm('Excluir esta mensagem da Central?')) return;
+        if (!await appConfirm('Excluir esta mensagem da Central?', {
+            title: 'Excluir mensagem',
+            confirmText: 'Excluir',
+            danger: true
+        })) return;
         const res = await fetch(`/api/tickets/chat/message/${messageId}`, {method: 'DELETE'});
         if (!res.ok) { mostrarToast('Não foi possível excluir a mensagem.'); return; }
         await loadMessages(activeTicketId);

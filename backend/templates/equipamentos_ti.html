@@ -617,7 +617,11 @@
     }
 
     async function deleteEquipamento(id) {
-        if (confirm('Tem certeza que deseja excluir este equipamento? Esta ação não pode ser desfeita.')) {
+        if (await appConfirm('Tem certeza que deseja excluir este equipamento? Esta ação não pode ser desfeita.', {
+            title: 'Excluir equipamento',
+            confirmText: 'Excluir',
+            danger: true
+        })) {
             try {
                 const res = await fetch(`/api/equipamentos_ti/${id}`, { method: 'DELETE' });
                 if (!res.ok) throw new Error(`Falha ao excluir (${res.status})`);

@@ -57,6 +57,24 @@
         A agenda está desativada. Os registros continuam salvos; mensagens pendentes serão enviadas quando ela for ativada novamente.
     </div>
 
+    {% if can_manage_agenda %}
+    <section class="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <h3 class="font-black text-white">Equipe de atendimento</h3>
+                <p class="mt-1 text-xs text-slate-400">Os colaboradores são cadastrados separadamente para cada empresa.</p>
+            </div>
+            <form id="collaborator-form" class="flex flex-wrap gap-2">
+                <input name="nome" maxlength="180" required disabled class="glass-input rounded-xl px-3 py-2 text-sm disabled:opacity-50" placeholder="Nome do colaborador">
+                <button disabled class="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-black text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">Adicionar</button>
+            </form>
+        </div>
+        <div id="collaborators-list" class="mt-4 flex flex-wrap gap-2">
+            <p class="text-xs text-slate-500">Carregando colaboradores...</p>
+        </div>
+    </section>
+    {% endif %}
+
     <div class="grid gap-6 lg:grid-cols-2">
         <section class="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
             <h3 class="text-base font-black text-white">Novo atendimento</h3>
@@ -73,6 +91,11 @@
                     </div>
                     <label class="block text-xs font-bold text-slate-300">Motivo do atendimento
                         <input name="titulo" maxlength="180" required class="glass-input mt-1 w-full rounded-xl px-3 py-2.5" placeholder="Ex.: Retorno, suporte, reunião">
+                    </label>
+                    <label class="block text-xs font-bold text-slate-300">Colaborador responsável
+                        <select id="appointment-collaborator" name="colaborador_id" onchange="onAppointmentCollaboratorChange()" class="glass-input mt-1 w-full rounded-xl px-3 py-2.5">
+                            <option value="">A definir</option>
+                        </select>
                     </label>
                     <div class="rounded-xl border border-white/10 bg-slate-950/40 p-3">
                         <div class="mb-3 flex items-center justify-between gap-2">
@@ -135,6 +158,19 @@
         </section>
     </div>
 
+    <section class="rounded-2xl border border-white/10 bg-slate-900/70 p-4">
+        <div class="flex flex-wrap items-end gap-3">
+            <label class="text-xs font-bold text-slate-300">Data inicial
+                <input id="agenda-date-start" type="date" class="glass-input mt-1 block rounded-lg px-3 py-2">
+            </label>
+            <label class="text-xs font-bold text-slate-300">Data final
+                <input id="agenda-date-end" type="date" class="glass-input mt-1 block rounded-lg px-3 py-2">
+            </label>
+            <button type="button" onclick="filterAgendaByDate()" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-black text-white hover:bg-indigo-500">Filtrar datas</button>
+            <button type="button" onclick="setAgendaCurrentMonth()" class="rounded-lg border border-white/10 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-white/5">Mês atual</button>
+        </div>
+    </section>
+
     <div class="grid gap-6 lg:grid-cols-2">
         <section class="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
             <div class="mb-4 flex items-center justify-between">
@@ -144,6 +180,7 @@
             <div id="appointments-list" class="space-y-3">
                 <p class="text-sm text-slate-500">Carregando...</p>
             </div>
+            <div id="appointments-pagination" class="mt-4 flex items-center justify-between gap-3 border-t border-white/5 pt-3"></div>
         </section>
         <section class="rounded-2xl border border-white/10 bg-slate-900/70 p-5">
             <div class="mb-4 flex items-center justify-between">
@@ -153,6 +190,7 @@
             <div id="messages-list" class="space-y-3">
                 <p class="text-sm text-slate-500">Carregando...</p>
             </div>
+            <div id="messages-pagination" class="mt-4 flex items-center justify-between gap-3 border-t border-white/5 pt-3"></div>
         </section>
     </div>
 </div>
@@ -296,7 +334,13 @@
     let currentCalendarDays = [];
     let selectedAppointmentDate = '';
     let selectedAppointmentTime = '';
+    let appointmentsPage = 1;
+    let messagesPage = 1;
+    let agendaCollaborators = [];
+    let appointmentAssignmentAvailable = true;
+    let collaboratorApiAvailable = true;
     const scheduledMessageDateTimeInput = document.querySelector('#scheduled-message-form [name="data_hora"]');
+    const agendaPageSize = 50;
 
     function updateScheduledMessageDateTimeMin() {
         const minimumTimestamp = Math.ceil((Date.now() + 2 * 60 * 1000) / 60000) * 60000;
@@ -330,6 +374,34 @@
     let currentSelectedTenantId = sessionStorage.getItem('admin_selected_tenant_id') || '';
     let adminTenantList = [];
 
+    function formatDateInput(date) {
+        const pad = (value) => String(value).padStart(2, '0');
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    }
+
+    function setAgendaCurrentMonth(load = true) {
+        const now = new Date();
+        const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+        const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        document.getElementById('agenda-date-start').value = formatDateInput(firstDay);
+        document.getElementById('agenda-date-end').value = formatDateInput(lastDay);
+        if (load) filterAgendaByDate();
+    }
+
+    function filterAgendaByDate() {
+        const start = document.getElementById('agenda-date-start').value;
+        const end = document.getElementById('agenda-date-end').value;
+        if (start && end && start > end) {
+            showAgendaError('A data inicial não pode ser posterior à data final.');
+            return;
+        }
+        appointmentsPage = 1;
+        messagesPage = 1;
+        loadAgenda().catch((error) => showAgendaError(error.message));
+    }
+
+    setAgendaCurrentMonth(false);
+
     async function initAdminTenants() {
         const select = document.getElementById('admin-tenant-selector');
         if (!select) return;
@@ -355,6 +427,8 @@
     async function onAdminTenantChange(val) {
         currentSelectedTenantId = val;
         sessionStorage.setItem('admin_selected_tenant_id', val);
+        appointmentsPage = 1;
+        messagesPage = 1;
         await loadAgenda();
         await loadAppointmentCalendar();
     }
@@ -377,7 +451,9 @@
             if (response.ok) throw new Error('O servidor retornou uma resposta inválida.');
         }
         if (!response.ok) {
-            throw new Error(data.detail || `Não foi possível concluir a operação (HTTP ${response.status}).`);
+            const error = new Error(data.detail || `Não foi possível concluir a operação (HTTP ${response.status}).`);
+            error.status = response.status;
+            throw error;
         }
         return data;
     }
@@ -510,8 +586,11 @@
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
+            const params = new URLSearchParams({year: String(year), month: String(month)});
+            const collaboratorId = document.getElementById('appointment-collaborator')?.value;
+            if (collaboratorId) params.set('collaborator_id', collaboratorId);
             const data = await agendaRequest(
-                `/api/atendimento/agenda/calendar?year=${year}&month=${month}`,
+                `/api/atendimento/agenda/calendar?${params.toString()}`,
                 {signal: controller.signal}
             );
             renderAppointmentCalendar(data);
@@ -535,6 +614,14 @@
         }
     }
 
+    function onAppointmentCollaboratorChange() {
+        selectedAppointmentDate = '';
+        selectedAppointmentTime = '';
+        renderAppointmentTimes(null);
+        updateAppointmentSelection();
+        loadAppointmentCalendar().catch((error) => showAgendaError(error.message));
+    }
+
     function changeAppointmentMonth(amount) {
         calendarMonth.setMonth(calendarMonth.getMonth() + amount);
         selectedAppointmentDate = '';
@@ -544,57 +631,220 @@
         loadAppointmentCalendar().catch((error) => showAgendaError(error.message));
     }
 
-    function renderAppointments(items) {
-        document.getElementById('appointment-count').textContent = `${items.length} registro(s)`;
+    function renderPagination(kind, total, page, pageSize) {
+        const containerId = kind === 'appointments' ? 'appointments-pagination' : 'messages-pagination';
+        const container = document.getElementById(containerId);
+        const pageCount = Math.max(1, Math.ceil(total / pageSize));
+        const label = total
+            ? `Página ${page} de ${pageCount} · ${total} registro(s)`
+            : 'Nenhum registro';
+        container.innerHTML = `
+            <span class="text-[10px] font-bold text-slate-500">${label}</span>
+            <div class="flex gap-2">
+                <button type="button" onclick="changeAgendaPage('${kind}', -1)" ${page <= 1 ? 'disabled' : ''}
+                    class="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-bold text-slate-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40">Anterior</button>
+                <button type="button" onclick="changeAgendaPage('${kind}', 1)" ${page >= pageCount ? 'disabled' : ''}
+                    class="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-bold text-slate-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40">Próxima</button>
+            </div>
+        `;
+    }
+
+    function changeAgendaPage(kind, offset) {
+        if (kind === 'appointments') appointmentsPage = Math.max(1, appointmentsPage + offset);
+        else messagesPage = Math.max(1, messagesPage + offset);
+        loadAgenda().catch((error) => showAgendaError(error.message));
+    }
+
+    function renderAppointments(items, total, page, pageSize) {
+        document.getElementById('appointment-count').textContent = `${total} registro(s)`;
         const container = document.getElementById('appointments-list');
         if (!items.length) {
             container.innerHTML = '<p class="text-sm text-slate-500">Nenhum atendimento agendado.</p>';
-            return;
+        } else {
+            container.innerHTML = items.map((item) => {
+                const activeCollaborators = agendaCollaborators.filter((collaborator) => collaborator.ativo);
+                const hasCurrentCollaborator = agendaCollaborators.some((collaborator) => Number(collaborator.id) === Number(item.colaborador_id));
+                const assignmentControl = appointmentAssignmentAvailable && item.status === 'agendado'
+                    ? `<label class="mt-3 block text-[10px] font-bold text-slate-400">Responsável
+                        <select onchange="assignAppointmentCollaborator(${Number(item.id)}, this.value)" class="glass-input mt-1 rounded-lg px-2 py-1.5 text-xs">
+                            <option value="" ${item.colaborador_id ? '' : 'selected'}>A definir</option>
+                            ${item.colaborador_id && !hasCurrentCollaborator ? `<option value="${Number(item.colaborador_id)}" selected disabled>${escapeAgendaHtml(item.colaborador_nome || 'Colaborador inativo')} (inativo)</option>` : ''}
+                            ${activeCollaborators.map((collaborator) => `<option value="${Number(collaborator.id)}" ${Number(collaborator.id) === Number(item.colaborador_id) ? 'selected' : ''}>${escapeAgendaHtml(collaborator.nome)}</option>`).join('')}
+                        </select>
+                    </label>`
+                    : `<p class="mt-2 text-[10px] font-bold text-slate-400">Responsável: ${escapeAgendaHtml(item.colaborador_nome || 'A definir')}</p>`;
+                return `
+                    <article class="rounded-xl border border-white/5 bg-slate-950/50 p-3">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="font-bold text-white">${escapeAgendaHtml(item.nome_cliente)} · ${escapeAgendaHtml(item.titulo)}</p>
+                                <p class="mt-1 text-xs text-slate-400">${escapeAgendaHtml(formatAgendaDate(item.data_hora))} · ${escapeAgendaHtml(item.telefone)}</p>
+                                ${item.observacao ? `<p class="mt-2 whitespace-pre-wrap text-xs text-slate-500">${escapeAgendaHtml(item.observacao)}</p>` : ''}
+                            </div>
+                            <span class="shrink-0 rounded-full px-2 py-1 text-[9px] font-black uppercase ${item.status === 'agendado' ? 'bg-indigo-500/10 text-indigo-300' : 'bg-slate-500/10 text-slate-400'}">${escapeAgendaHtml(item.status)}</span>
+                        </div>
+                        ${assignmentControl}
+                        ${item.status === 'agendado' ? `<button type="button" onclick="cancelAppointment(${Number(item.id)})" class="mt-3 text-[10px] font-black uppercase text-rose-300 hover:text-rose-200">Cancelar atendimento</button>` : ''}
+                    </article>
+                `;
+            }).join('');
         }
-        container.innerHTML = items.map((item) => `
-            <article class="rounded-xl border border-white/5 bg-slate-950/50 p-3">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                        <p class="font-bold text-white">${escapeAgendaHtml(item.nome_cliente)} · ${escapeAgendaHtml(item.titulo)}</p>
-                        <p class="mt-1 text-xs text-slate-400">${escapeAgendaHtml(formatAgendaDate(item.data_hora))} · ${escapeAgendaHtml(item.telefone)}</p>
-                        ${item.observacao ? `<p class="mt-2 whitespace-pre-wrap text-xs text-slate-500">${escapeAgendaHtml(item.observacao)}</p>` : ''}
-                    </div>
-                    <span class="shrink-0 rounded-full px-2 py-1 text-[9px] font-black uppercase ${item.status === 'agendado' ? 'bg-indigo-500/10 text-indigo-300' : 'bg-slate-500/10 text-slate-400'}">${escapeAgendaHtml(item.status)}</span>
-                </div>
-                ${item.status === 'agendado' ? `<button type="button" onclick="cancelAppointment(${Number(item.id)})" class="mt-3 text-[10px] font-black uppercase text-rose-300 hover:text-rose-200">Cancelar atendimento</button>` : ''}
-            </article>
-        `).join('');
+        renderPagination('appointments', total, page, pageSize);
     }
 
-    function renderMessages(items) {
-        document.getElementById('message-count').textContent = `${items.length} registro(s)`;
+    function renderMessages(items, total, page, pageSize) {
+        document.getElementById('message-count').textContent = `${total} registro(s)`;
         const container = document.getElementById('messages-list');
         if (!items.length) {
             container.innerHTML = '<p class="text-sm text-slate-500">Nenhuma mensagem programada.</p>';
-            return;
-        }
-        const labels = {pendente: 'Pendente', enviando: 'Enviando', enviada: 'Enviada', falhou: 'Falhou', cancelada: 'Cancelada'};
-        container.innerHTML = items.map((item) => `
-            <article class="rounded-xl border border-white/5 bg-slate-950/50 p-3">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                        <p class="font-bold text-white">${escapeAgendaHtml(item.nome_destinatario)} · ${escapeAgendaHtml(item.telefone)}</p>
-                        <p class="mt-1 text-xs text-slate-400">${escapeAgendaHtml(formatAgendaDate(item.data_hora))} · ${escapeAgendaHtml(item.instancia)}</p>
-                        <p class="mt-2 whitespace-pre-wrap break-words text-xs text-slate-300">${escapeAgendaHtml(item.mensagem)}</p>
+        } else {
+            const labels = {pendente: 'Pendente', enviando: 'Enviando', enviada: 'Enviada', falhou: 'Falhou', cancelada: 'Cancelada'};
+            container.innerHTML = items.map((item) => `
+                <article class="rounded-xl border border-white/5 bg-slate-950/50 p-3">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <p class="font-bold text-white">${escapeAgendaHtml(item.nome_destinatario)} · ${escapeAgendaHtml(item.telefone)}</p>
+                            <p class="mt-1 text-xs text-slate-400">${escapeAgendaHtml(formatAgendaDate(item.data_hora))} · ${escapeAgendaHtml(item.instancia)}</p>
+                            <p class="mt-2 whitespace-pre-wrap break-words text-xs text-slate-300">${escapeAgendaHtml(item.mensagem)}</p>
+                        </div>
+                        <span class="shrink-0 rounded-full bg-slate-500/10 px-2 py-1 text-[9px] font-black uppercase text-slate-300">${labels[item.status] || escapeAgendaHtml(item.status)}</span>
                     </div>
-                    <span class="shrink-0 rounded-full bg-slate-500/10 px-2 py-1 text-[9px] font-black uppercase text-slate-300">${labels[item.status] || escapeAgendaHtml(item.status)}</span>
-                </div>
-                ${item.status === 'pendente' ? `<button type="button" onclick="cancelScheduledMessage(${Number(item.id)})" class="mt-3 text-[10px] font-black uppercase text-rose-300 hover:text-rose-200">Cancelar mensagem</button>` : ''}
-            </article>
-        `).join('');
+                    ${item.status === 'pendente' ? `<button type="button" onclick="cancelScheduledMessage(${Number(item.id)})" class="mt-3 text-[10px] font-black uppercase text-rose-300 hover:text-rose-200">Cancelar mensagem</button>` : ''}
+                </article>
+            `).join('');
+        }
+        renderPagination('messages', total, page, pageSize);
     }
 
     async function loadAgenda() {
-        const data = await agendaRequest('/api/atendimento/agenda');
+        const params = new URLSearchParams({
+            appointments_page: String(appointmentsPage),
+            messages_page: String(messagesPage),
+            page_size: String(agendaPageSize)
+        });
+        const start = document.getElementById('agenda-date-start').value;
+        const end = document.getElementById('agenda-date-end').value;
+        if (start) params.set('data_inicio', start);
+        if (end) params.set('data_fim', end);
+        const data = await agendaRequest(`/api/atendimento/agenda?${params.toString()}`);
+        await loadAgendaCollaborators();
         agendaEnabled.value = data.enabled;
         updateAgendaControls();
-        renderAppointments(data.appointments || []);
-        renderMessages(data.messages || []);
+        renderAppointments(data.appointments || [], data.appointments_total || 0, data.appointments_page || appointmentsPage, data.page_size || agendaPageSize);
+        renderMessages(data.messages || [], data.messages_total || 0, data.messages_page || messagesPage, data.page_size || agendaPageSize);
+    }
+
+    async function loadAgendaCollaborators() {
+        const container = document.getElementById('collaborators-list');
+        const collaboratorForm = document.getElementById('collaborator-form');
+        const select = document.getElementById('appointment-collaborator');
+        let data;
+        try {
+            data = await agendaRequest('/api/atendimento/agenda/collaborators');
+            collaboratorApiAvailable = true;
+        } catch (error) {
+            collaboratorApiAvailable = false;
+            appointmentAssignmentAvailable = false;
+            agendaCollaborators = [];
+            if (collaboratorForm) {
+                collaboratorForm.querySelectorAll('input, button').forEach((control) => {
+                    control.disabled = true;
+                });
+            }
+            if (select) select.disabled = true;
+            if (container) {
+                container.innerHTML = error.status === 404
+                    ? '<p class="text-xs text-amber-200">A API de colaboradores não está disponível neste servidor. Atualize/reinicie o backend para ativar este recurso.</p>'
+                    : `<p class="text-xs text-rose-300">Não foi possível carregar os colaboradores: ${escapeAgendaHtml(error.message)}</p>`;
+            }
+            return;
+        }
+
+        if (collaboratorForm) {
+            collaboratorForm.querySelectorAll('input, button').forEach((control) => {
+                control.disabled = false;
+            });
+        }
+        if (select) select.disabled = false;
+        agendaCollaborators = data.collaborators || [];
+        appointmentAssignmentAvailable = !data.requires_tenant_selection;
+        if (select) {
+            const selectedId = select.value;
+            select.innerHTML = '<option value="">A definir</option>' +
+                agendaCollaborators.filter((item) => item.ativo)
+                    .map((item) => `<option value="${Number(item.id)}">${escapeAgendaHtml(item.nome)}</option>`).join('');
+            if (selectedId && agendaCollaborators.some((item) => item.ativo && String(item.id) === selectedId)) {
+                select.value = selectedId;
+            }
+        }
+
+        if (!container) return;
+        if (data.requires_tenant_selection) {
+            container.innerHTML = '<p class="text-xs text-amber-200">Selecione uma empresa para gerenciar a equipe.</p>';
+            return;
+        }
+        if (!agendaCollaborators.length) {
+            container.innerHTML = '<p class="text-xs text-slate-500">Nenhum colaborador cadastrado nesta empresa.</p>';
+            return;
+        }
+        container.innerHTML = agendaCollaborators.map((item) => `
+            <div class="flex items-center gap-2 rounded-lg border border-white/10 bg-slate-950/40 px-3 py-2">
+                <span class="text-xs font-bold ${item.ativo ? 'text-slate-200' : 'text-slate-500'}">${escapeAgendaHtml(item.nome)}${item.ativo ? '' : ' · inativo'}</span>
+                <button type="button" onclick="toggleAgendaCollaborator(${Number(item.id)}, ${!item.ativo})"
+                    class="text-[10px] font-black uppercase ${item.ativo ? 'text-rose-300 hover:text-rose-200' : 'text-emerald-300 hover:text-emerald-200'}">
+                    ${item.ativo ? 'Desativar' : 'Ativar'}
+                </button>
+                <button type="button" onclick="deleteAgendaCollaborator(${Number(item.id)})"
+                    class="text-[10px] font-black uppercase text-rose-300 hover:text-rose-200">Excluir</button>
+            </div>
+        `).join('');
+    }
+
+    async function assignAppointmentCollaborator(appointmentId, collaboratorId) {
+        try {
+            await agendaRequest(`/api/atendimento/agenda/appointments/${appointmentId}/collaborator`, {
+                method: 'POST',
+                body: JSON.stringify({colaborador_id: collaboratorId || null})
+            });
+            agendaError.classList.add('hidden');
+        } catch (error) {
+            showAgendaError(error.message);
+            await loadAgenda().catch((refreshError) => showAgendaError(refreshError.message));
+            return;
+        }
+        await loadAgenda().catch((error) => showAgendaError(error.message));
+        await loadAppointmentCalendar().catch((error) => showAgendaError(error.message));
+    }
+
+    async function toggleAgendaCollaborator(collaboratorId, active) {
+        try {
+            await agendaRequest(`/api/atendimento/agenda/collaborators/${collaboratorId}/status`, {
+                method: 'POST',
+                body: JSON.stringify({ativo: active})
+            });
+            agendaError.classList.add('hidden');
+            await loadAgenda();
+            await loadAppointmentCalendar();
+        } catch (error) {
+            showAgendaError(error.message);
+        }
+    }
+
+    async function deleteAgendaCollaborator(collaboratorId) {
+        const name = agendaCollaborators.find((item) => Number(item.id) === collaboratorId)?.nome || 'este colaborador';
+        if (!await appConfirm(`Excluir o colaborador "${name}"? O nome continuará visível nos agendamentos anteriores.`, {
+            title: 'Excluir colaborador',
+            confirmText: 'Excluir',
+            danger: true
+        })) return;
+        try {
+            await agendaRequest(`/api/atendimento/agenda/collaborators/${collaboratorId}`, {method: 'DELETE'});
+            agendaError.classList.add('hidden');
+            await loadAgenda();
+            await loadAppointmentCalendar();
+        } catch (error) {
+            showAgendaError(error.message);
+        }
     }
 
     async function loadAgendaInstances() {
@@ -614,7 +864,11 @@
 
     async function toggleAgenda() {
         const nextEnabled = !agendaEnabled.value;
-        if (!nextEnabled && !confirm('Desativar a agenda? Os registros serão mantidos e as mensagens pendentes ficarão pausadas até a reativação.')) return;
+        if (!nextEnabled && !await appConfirm('Desativar a agenda? Os registros serão mantidos e as mensagens pendentes ficarão pausadas até a reativação.', {
+            title: 'Desativar agenda',
+            confirmText: 'Desativar',
+            danger: true
+        })) return;
         try {
             await agendaRequest('/api/atendimento/agenda/enabled', {
                 method: 'POST',
@@ -660,7 +914,11 @@
     }
 
     async function cancelAppointment(id) {
-        if (!confirm('Cancelar este atendimento agendado?')) return;
+        if (!await appConfirm('Cancelar este atendimento agendado?', {
+            title: 'Cancelar atendimento',
+            confirmText: 'Cancelar',
+            danger: true
+        })) return;
         try {
             await agendaRequest(`/api/atendimento/agenda/appointments/${id}/cancel`, {method: 'POST'});
             await loadAgenda();
@@ -671,7 +929,11 @@
     }
 
     async function cancelScheduledMessage(id) {
-        if (!confirm('Cancelar esta mensagem programada?')) return;
+        if (!await appConfirm('Cancelar esta mensagem programada?', {
+            title: 'Cancelar mensagem',
+            confirmText: 'Cancelar',
+            danger: true
+        })) return;
         try {
             await agendaRequest(`/api/atendimento/agenda/messages/${id}/cancel`, {method: 'POST'});
             await loadAgenda();
@@ -687,6 +949,26 @@
     document.getElementById('scheduled-message-form').addEventListener('submit', (event) => {
         event.preventDefault();
         submitAgendaForm(event.currentTarget, '/api/atendimento/agenda/messages');
+    });
+    document.getElementById('collaborator-form')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!collaboratorApiAvailable) {
+            showAgendaError('A API de colaboradores não está disponível. Atualize o backend antes de cadastrar.');
+            return;
+        }
+        const form = event.currentTarget;
+        const name = String(new FormData(form).get('nome') || '').trim();
+        try {
+            await agendaRequest('/api/atendimento/agenda/collaborators', {
+                method: 'POST',
+                body: JSON.stringify({nome: name})
+            });
+            form.reset();
+            agendaError.classList.add('hidden');
+            await loadAgenda();
+        } catch (error) {
+            showAgendaError(error.message);
+        }
     });
     const comercioModal = document.getElementById('comercio-modal');
     async function openComercioModal() {

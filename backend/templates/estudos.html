@@ -631,8 +631,12 @@
 
                 const btnLimpar = document.getElementById('btnLimparQuadro');
                 if (btnLimpar) {
-                    btnLimpar.addEventListener('click', function () {
-                        if (confirm('Deseja realmente apagar todas as matérias do quadro de horários desta semana?')) {
+                    btnLimpar.addEventListener('click', async function () {
+                        if (await appConfirm('Deseja realmente apagar todas as matérias do quadro de horários desta semana?', {
+                            title: 'Limpar quadro de horários',
+                            confirmText: 'Limpar',
+                            danger: true
+                        })) {
                             // Limpa também o ciclo para que fique zerado!
                             localStorage.setItem('estudos_ciclo_materias', JSON.stringify([]));
                             localStorage.removeItem('estudos_ciclo_custom');
@@ -2726,8 +2730,10 @@
 
         const btnResetar = document.getElementById('cicloBtnResetar');
         if (btnResetar) {
-            btnResetar.addEventListener('click', () => {
-                if (confirm('Sincronizar o ciclo com as matérias do quadro de horários?')) {
+            btnResetar.addEventListener('click', async () => {
+                if (await appConfirm('Sincronizar o ciclo com as matérias do quadro de horários?', {
+                    title: 'Sincronizar ciclo'
+                })) {
                     const padrao = materiasDoQuadro && materiasDoQuadro.length > 0 ? [...new Set(materiasDoQuadro)] : [];
                     salvarCicloCompleto(padrao, 0, cicloModoMemoria);
                     renderizarCiclo();

@@ -379,7 +379,11 @@
     };
 
     async function deleteUser(id, user) {
-        if(!confirm(`Excluir acesso de @${user} permanentemente?`)) return;
+        if (!await appConfirm(`Excluir acesso de @${user} permanentemente?`, {
+            title: 'Excluir acesso',
+            confirmText: 'Excluir',
+            danger: true
+        })) return;
         const fd = new FormData(); fd.append('user_id', id);
         const res = await fetch('/api/usuarios/delete', { method: 'POST', body: fd }).then(r => r.json());
         if(res.success) window.location.reload(); else alert(res.detail || 'Erro ao excluir');

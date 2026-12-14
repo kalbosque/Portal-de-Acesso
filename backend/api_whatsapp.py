@@ -76,6 +76,8 @@ _group_name_cache = {}
 _GROUP_NAME_CACHE_TTL = 600
 DISPLAY_TIMEZONE = ZoneInfo("America/Porto_Velho")
 _agenda_pending_slots: dict[str, tuple[str, str, float]] = {}
+_agenda_pending_collaborator_choices: dict[str, tuple[list[tuple[int, str]], float]] = {}
+_agenda_pending_collaborators: dict[str, tuple[int, str, float]] = {}
 
 
 def _get_instance_presence(instance: dict) -> tuple[str, set]:
@@ -850,6 +852,7 @@ def send_whatsapp_agenda_menu(number: str, welcome_text: str, instance: Optional
                 {"title": "Consultar meu agendamento", "description": "Veja seus agendamentos ativos", "rowId": "3"},
                 {"title": "Endereço e horários", "description": "Consulte localização e funcionamento", "rowId": "4"},
                 {"title": "Falar com a recepção", "description": "Solicite atendimento humano", "rowId": "5"},
+                {"title": "Meu histórico", "description": "Consulte agendamentos anteriores", "rowId": "6"},
             ],
         }],
         "delay": 1200,
@@ -3204,7 +3207,7 @@ def _handle_agendamento_bot_interaction(
         # O WhatsApp pode entregar o comando formatado com asteriscos e
         # alguns clientes colocam ';' depois do horário.
         texto = re.sub(r"^[*_`]+|[*_`]+$", "", texto).strip()
-        texto = texto.replace("*", "").replace("_", "").replace("`", "").strip()
+        texto = texto.replace("*", "").replace("`", "").strip()
         texto_lower = texto.lower()
         comando_agenda = bool(re.match(r"^agenda(?:r)?\b", texto_lower))
 
@@ -3213,6 +3216,101 @@ def _handle_agendamento_bot_interaction(
         if pending and pending[2] < time.time():
             _agenda_pending_slots.pop(pending_key, None)
             pending = None
+        pending_choices = _agenda_pending_collaborator_choices.get(pending_key)
+        if pending_choices and pending_choices[1] < time.time():
+            _agenda_pending_collaborator_choices.pop(pending_key, None)
+            pending_choices = None
+        selected_collaborator = _agenda_pending_collaborators.get(pending_key)
+        if selected_collaborator and selected_collaborator[2] < time.time():
+            _agenda_pending_collaborators.pop(pending_key, None)
+            selected_collaborator = None
+
+        history_commands = (
+            "6", "historico", "histórico", "meu histórico", "meu historico",
+            "agendamentos anteriores", "historico de agendamentos", "histórico de agendamentos",
+            "meus atendimentos anteriores",
+        )
+
+        def enviar_horarios_colaborador(
+            collaborator_id: Optional[int] = None,
+            collaborator_name: Optional[str] = None,
+        ) -> bool:
+            horarios = api_atendimento_agenda.proximos_horarios_formatados(
+                dias_desejados=3,
+                tenant_id=tenant_id,
+                collaborator_id=collaborator_id,
+            )
+            dias_interativos = api_atendimento_agenda.proximos_horarios_interativos(
+                dias_desejados=3,
+                tenant_id=tenant_id,
+                collaborator_id=collaborator_id,
+            )
+            if collaborator_id is not None and not dias_interativos:
+                return False
+            profissional = f"\n💈 *Profissional:* {collaborator_name}\n" if collaborator_name else ""
+            agenda_msg = (
+                f"📅 *Horários disponíveis em {nome_loja}:*\n"
+                f"{profissional}\n"
+                f"{horarios}\n\n"
+                "Escolha um horário na lista. Depois, informe o serviço desejado.\n"
+                "Digite *0* para voltar ao menu."
+            )
+            background_tasks.add_task(send_whatsapp_agenda_slots, phone_number, agenda_msg, dias_interativos, instance)
+            return bool(dias_interativos)
+
+        def iniciar_escolha_agendamento() -> None:
+            collaborators = api_atendimento_agenda.listar_colaboradores_agenda(tenant_id=tenant_id)
+            choices = [(int(item.id), item.nome) for item in collaborators if item.id is not None]
+            if not choices:
+                _agenda_pending_collaborator_choices.pop(pending_key, None)
+                _agenda_pending_collaborators.pop(pending_key, None)
+                enviar_horarios_colaborador()
+                return
+
+            expires_at = time.time() + 900
+            _agenda_pending_collaborator_choices[pending_key] = (choices, expires_at)
+            lista_profissionais = "\n".join(
+                f"{index}. {name}" for index, (_, name) in enumerate(choices, start=1)
+            )
+            resposta = (
+                f"💈 *Escolha seu profissional em {nome_loja}:*\n\n"
+                f"{lista_profissionais}\n\n"
+                "Responda com o número correspondente. Digite *0* para voltar ao menu."
+            )
+            background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
+
+        choice_control_commands = (
+            "0", "voltar", "menu", "cancelar",
+            "historico", "histórico", "meu histórico", "meu historico",
+            "agendamentos anteriores", "historico de agendamentos",
+            "histórico de agendamentos", "meus atendimentos anteriores",
+        )
+        if pending_choices and texto_lower not in choice_control_commands:
+            if texto.isdigit():
+                choice_number = int(texto)
+                if 1 <= choice_number <= len(pending_choices[0]):
+                    collaborator_id, collaborator_name = pending_choices[0][choice_number - 1]
+                    _agenda_pending_collaborator_choices.pop(pending_key, None)
+                    _agenda_pending_collaborators[pending_key] = (
+                        collaborator_id,
+                        collaborator_name,
+                        time.time() + 900,
+                    )
+                    if not enviar_horarios_colaborador(collaborator_id, collaborator_name):
+                        _agenda_pending_collaborators.pop(pending_key, None)
+                        aviso = (
+                            f"Não encontrei horários livres nos próximos dias para *{collaborator_name}*. "
+                            "Escolha outro profissional."
+                        )
+                        background_tasks.add_task(send_whatsapp_text, phone_number, aviso, instance)
+                        iniciar_escolha_agendamento()
+                    return True
+            resposta = "Não reconheci essa opção. Responda com um dos números da lista ou digite *0* para voltar."
+            background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
+            return True
+
+        if pending_choices and texto_lower in ("0", "voltar", "menu", "cancelar"):
+            _agenda_pending_collaborator_choices.pop(pending_key, None)
 
         if texto_lower.startswith("agenda_slot|"):
             partes_slot = texto.split("|", 2)
@@ -3227,8 +3325,10 @@ def _handle_agendamento_bot_interaction(
                 background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
                 return True
 
-        if pending and texto_lower not in ("0", "5") and not comando_agenda:
+        if pending and texto_lower not in ("0", "5", *history_commands) and not comando_agenda:
             data_selecionada, hora_selecionada, _ = pending
+            collaborator_id = selected_collaborator[0] if selected_collaborator else None
+            collaborator_name = selected_collaborator[1] if selected_collaborator else None
             sucesso, msg_resultado, dt_agendado = api_atendimento_agenda.agendar_horario_bot(
                 nome_cliente=customer_name,
                 telefone=phone_number,
@@ -3236,14 +3336,18 @@ def _handle_agendamento_bot_interaction(
                 hora_str=hora_selecionada,
                 servico=texto,
                 tenant_id=tenant_id,
+                collaborator_id=collaborator_id,
             )
             _agenda_pending_slots.pop(pending_key, None)
             if sucesso and dt_agendado:
+                _agenda_pending_collaborators.pop(pending_key, None)
+                profissional = collaborator_name or "A definir"
                 resposta = (
                     "🎉 *Agendamento confirmado com sucesso!*\n\n"
                     f"👤 *Cliente:* {customer_name}\n"
                     f"📅 *Data:* {dt_agendado.strftime('%d/%m/%Y')} às {dt_agendado.strftime('%H:%M')}\n"
                     f"✂️ *Serviço:* {texto}\n\n"
+                    f"💈 *Profissional:* {profissional}\n\n"
                     "Se precisar de ajuda, digite *5* para falar com a recepção."
                 )
                 background_tasks.add_task(
@@ -3263,6 +3367,12 @@ def _handle_agendamento_bot_interaction(
             return True
         if texto_lower == "0":
             _agenda_pending_slots.pop(pending_key, None)
+            _agenda_pending_collaborators.pop(pending_key, None)
+            _agenda_pending_collaborator_choices.pop(pending_key, None)
+        if texto_lower == "5":
+            _agenda_pending_slots.pop(pending_key, None)
+            _agenda_pending_collaborators.pop(pending_key, None)
+            _agenda_pending_collaborator_choices.pop(pending_key, None)
 
         if texto_lower.startswith("cancelar"):
             partes_cancelar = texto.split()
@@ -3376,32 +3486,29 @@ def _handle_agendamento_bot_interaction(
                 f"2️⃣ - 💇‍♂️ *Ver serviços e valores*\n"
                 f"3️⃣ - 🔍 *Consultar, cancelar ou remarcar*\n"
                 f"4️⃣ - 📍 *Endereço e horários*\n"
-                f"5️⃣ - 👤 *Falar com a recepção*"
+                f"5️⃣ - 👤 *Falar com a recepção*\n"
+                f"6️⃣ - 📚 *Meu histórico de agendamentos*"
             )
             background_tasks.add_task(send_whatsapp_agenda_menu, phone_number, menu_msg, instance)
             return True
 
         if texto_lower in ("1", "agendar", "agendamento", "marcar", "marcar horario", "marcar horário"):
-            horarios = api_atendimento_agenda.proximos_horarios_formatados(dias_desejados=3, tenant_id=tenant_id)
-            dias_interativos = api_atendimento_agenda.proximos_horarios_interativos(dias_desejados=3, tenant_id=tenant_id)
-            agenda_msg = (
-                f"📅 *Próximos horários disponíveis em {nome_loja}:*\n\n"
-                f"{horarios}\n\n"
-                f"👉 *Para confirmar seu agendamento*, responda assim:\n"
-                f"*AGENDAR [Data] [Horário] [Serviço]*\n\n"
-                f"Exemplo:\n"
-                f"*AGENDAR 20/11 14:00 Corte*\n\n"
-                f"*(Ou digite 5 para falar com nossa recepção, ou 0 para voltar ao menu)*"
-            )
-            background_tasks.add_task(send_whatsapp_agenda_slots, phone_number, agenda_msg, dias_interativos, instance)
+            _agenda_pending_slots.pop(pending_key, None)
+            iniciar_escolha_agendamento()
             return True
 
         if comando_agenda:
             partes = texto.split()
             if len(partes) >= 3:
+                active_collaborators = api_atendimento_agenda.listar_colaboradores_agenda(tenant_id=tenant_id)
+                if active_collaborators and not selected_collaborator:
+                    iniciar_escolha_agendamento()
+                    return True
                 data_input = partes[1]
                 hora_input = re.sub(r"[;,]+$", "", partes[2]).strip()
                 servico_input = " ".join(partes[3:]).strip(" ;,*_`") if len(partes) > 3 else "Atendimento"
+                collaborator_id = selected_collaborator[0] if selected_collaborator else None
+                collaborator_name = selected_collaborator[1] if selected_collaborator else None
                 sucesso, msg_resultado, dt_agendado = api_atendimento_agenda.agendar_horario_bot(
                     nome_cliente=customer_name,
                     telefone=phone_number,
@@ -3409,13 +3516,17 @@ def _handle_agendamento_bot_interaction(
                     hora_str=hora_input,
                     servico=servico_input,
                     tenant_id=tenant_id,
+                    collaborator_id=collaborator_id,
                 )
                 if sucesso and dt_agendado:
+                    _agenda_pending_collaborators.pop(pending_key, None)
+                    profissional = collaborator_name or "A definir"
                     resposta = (
                         f"🎉 *Agendamento Confirmado com Sucesso!*\n\n"
                         f"👤 *Cliente:* {customer_name}\n"
                         f"📅 *Data:* {dt_agendado.strftime('%d/%m/%Y')} às {dt_agendado.strftime('%H:%M')}\n"
                         f"✂️ *Serviço:* {servico_input}\n"
+                        f"💈 *Profissional:* {profissional}\n"
                         f"📍 *Local:* {settings.get('endereco')}\n\n"
                         f"Te esperamos! Caso precise remarcar, digite *3* ou envie *5* para falar com a recepção."
                     )
@@ -3463,7 +3574,8 @@ def _handle_agendamento_bot_interaction(
             if agendamentos:
                 linhas = []
                 for ag in agendamentos:
-                    linhas.append(f"• 📅 *{ag['data']} às {ag['hora']}* - {ag['titulo']}")
+                    colaborador = ag.get("colaborador_nome") or "A definir"
+                    linhas.append(f"• 📅 *{ag['data']} às {ag['hora']}* - {ag['titulo']}\n  💈 Profissional: {colaborador}")
                 lista_str = "\n".join(linhas)
                 resp = (
                     f"🔍 *Seu(s) agendamento(s) ativo(s):*\n\n"
@@ -3479,6 +3591,27 @@ def _handle_agendamento_bot_interaction(
                     f"Digite *1* para ver os horários disponíveis e agendar!"
                 )
             background_tasks.add_task(send_whatsapp_text, phone_number, resp, instance)
+            return True
+
+        if texto_lower in history_commands:
+            historico = api_atendimento_agenda.consultar_historico_agendamentos_cliente(
+                phone_number,
+                tenant_id=tenant_id,
+            )
+            if historico:
+                linhas = []
+                for ag in historico:
+                    status = "Cancelado" if ag["status"] == "cancelado" else "Registrado"
+                    colaborador = ag.get("colaborador_nome") or "A definir"
+                    linhas.append(
+                        f"• 📅 *{ag['data']} às {ag['hora']}* - {ag['titulo']}\n"
+                        f"  💈 Profissional: {colaborador} · Situação: {status}"
+                    )
+                historico_texto = "\n".join(linhas)
+                resposta = f"📚 *Seu histórico de agendamentos:*\n\n{historico_texto}"
+            else:
+                resposta = "Não encontrei agendamentos anteriores para este número nesta empresa."
+            background_tasks.add_task(send_whatsapp_text, phone_number, resposta, instance)
             return True
 
         if texto_lower in ("4", "endereco", "endereço", "localizacao", "localização", "onde fica", "horarios", "horários"):

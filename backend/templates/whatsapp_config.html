@@ -655,7 +655,11 @@
 
     async function disconnectInstance(instName, event) {
         event.stopPropagation();
-        if (!confirm(`Deseja realmente desconectar o aparelho '${instName}'?`)) return;
+        if (!await appConfirm(`Deseja realmente desconectar o aparelho '${instName}'?`, {
+            title: 'Desconectar aparelho',
+            confirmText: 'Desconectar',
+            danger: true
+        })) return;
         
         try {
             const res = await fetch('/api/whatsapp/disconnect?instance=' + encodeURIComponent(instName), { method: 'POST' });
@@ -679,7 +683,11 @@
             } else {
                 const errorText = await res.text();
                 // Oferece remoção local caso a Evolution não permita desconectar
-                const force = confirm(`Erro ao desconectar: ${res.status} ${errorText}\n\nDeseja remover a instância localmente mesmo assim? (A instância poderá permanecer ativa no Evolution)`);
+                const force = await appConfirm(`Erro ao desconectar: ${res.status} ${errorText}\n\nDeseja remover a instância localmente mesmo assim? (A instância poderá permanecer ativa no Evolution)`, {
+                    title: 'Remover conexão local',
+                    confirmText: 'Remover',
+                    danger: true
+                });
                 if (force) {
                     // Remove localmente e salva a lista atualizada
                     instancesData = instancesData.filter(i => i.instanceName !== instName);

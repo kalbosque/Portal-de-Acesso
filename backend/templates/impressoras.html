@@ -434,8 +434,12 @@
     }
 
     // ========== EXCLUIR ==========
-    function deletePrinter(id) {
-        if (confirm("Deseja realmente excluir esta impressora?")) {
+    async function deletePrinter(id) {
+        if (await appConfirm('Deseja realmente excluir esta impressora?', {
+            title: 'Excluir impressora',
+            confirmText: 'Excluir',
+            danger: true
+        })) {
             fetch(`/api/impressoras/delete_printer?id=${id}`)
                 .then(() => window.location.reload());
         }

@@ -217,7 +217,11 @@
     }
 
     async function restoreBackup(name) {
-        if (!confirm('Restaurar este backup? Todos os dados atuais serão substituídos.')) return;
+        if (!await appConfirm('Restaurar este backup? Todos os dados atuais serão substituídos.', {
+            title: 'Restaurar backup',
+            confirmText: 'Restaurar',
+            danger: true
+        })) return;
         try {
             const res = await fetch('/api/settings/backups/restore?file=' + name);
             const data = await res.json();
@@ -239,7 +243,11 @@
     }
 
     async function deleteBackup(name) {
-        if (!confirm('Excluir este backup permanentemente?')) return;
+        if (!await appConfirm('Excluir este backup permanentemente?', {
+            title: 'Excluir backup',
+            confirmText: 'Excluir',
+            danger: true
+        })) return;
         try {
             const res = await fetch('/api/settings/backups/delete?file=' + name);
             const data = await res.json();

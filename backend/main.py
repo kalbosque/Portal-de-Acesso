@@ -332,6 +332,11 @@ def ensure_schema_compatibility():
             setor_id INTEGER NOT NULL REFERENCES setores_atendimento(id) ON DELETE CASCADE,
             PRIMARY KEY (instancia_id, setor_id)
         )""",
+        "ALTER TABLE atendimento_agendamentos ADD COLUMN IF NOT EXISTS colaborador_id INTEGER REFERENCES atendimento_agenda_colaboradores(id)",
+        "ALTER TABLE atendimento_agendamentos ADD COLUMN IF NOT EXISTS colaborador_nome VARCHAR(180)",
+        "CREATE INDEX IF NOT EXISTS ix_atendimento_agenda_colaborador ON atendimento_agendamentos (colaborador_id)",
+        "CREATE INDEX IF NOT EXISTS ix_atendimento_agenda_empresa_data ON atendimento_agendamentos (empresa_atendimento_id, data_hora)",
+        "CREATE INDEX IF NOT EXISTS ix_whatsapp_agendadas_empresa_data ON whatsapp_mensagens_agendadas (empresa_atendimento_id, data_hora)",
     ]
 
     # Cada ajuste usa sua própria transação. Assim, uma alteração opcional

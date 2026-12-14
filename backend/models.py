@@ -155,6 +155,14 @@ class ContatoWhatsApp(SQLModel, table=True):
     empresa_atendimento_id: Optional[int] = Field(default=None, index=True)
     data_cadastro: datetime = Field(default_factory=datetime.now)
 
+class AtendimentoAgendaColaborador(SQLModel, table=True):
+    __tablename__ = "atendimento_agenda_colaboradores"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    empresa_atendimento_id: Optional[int] = Field(default=None, index=True)
+    nome: str = Field(max_length=180)
+    ativo: bool = Field(default=True, index=True)
+    criado_em: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), sa_type=DateTime(timezone=True))
+
 class AtendimentoAgendamento(SQLModel, table=True):
     __tablename__ = "atendimento_agendamentos"
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -167,6 +175,8 @@ class AtendimentoAgendamento(SQLModel, table=True):
     criado_por: str = Field(default="Desconhecido")
     criado_em: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True, sa_type=DateTime(timezone=True))
     empresa_atendimento_id: Optional[int] = Field(default=None, index=True)
+    colaborador_id: Optional[int] = Field(default=None, foreign_key="atendimento_agenda_colaboradores.id")
+    colaborador_nome: Optional[str] = Field(default=None, max_length=180)
 
 class MensagemWhatsAppAgendada(SQLModel, table=True):
     __tablename__ = "whatsapp_mensagens_agendadas"
