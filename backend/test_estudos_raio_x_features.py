@@ -365,5 +365,55 @@ class EstudosEditalVerticalizadoTemplateTests(unittest.TestCase):
         self.assertEqual(indices, [(0, 0), (0, 1), (1, 0)])
 
 
+class EstudosRaioXTemplateTests(unittest.TestCase):
+    def test_shows_subjects_without_expanding_program_topics(self):
+        template_dir = Path(__file__).parent / "templates"
+        loader = ChoiceLoader([
+            DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+            FileSystemLoader(str(template_dir)),
+        ])
+        template = Environment(loader=loader).get_template("estudos_raio_x.html")
+        resumo = SimpleNamespace(
+            paginas=1,
+            descricao="Descrição",
+            estilo="Estilo",
+            formato="Formato",
+            como_cobra=[],
+            armadilhas_banca=[],
+            escopo="Conteúdo do edital",
+            linha_cargo="Técnico de TI",
+            prioridades=[],
+            foco=[],
+            alertas=[],
+            limites=[],
+            referencia_provas="#",
+        )
+        html = template.render(
+            config=SimpleNamespace(APP_NAME="Portal"),
+            analise=SimpleNamespace(
+                banca="Banca",
+                cargo="Técnico de TI",
+                edital_nome="edital.pdf",
+                id=1,
+            ),
+            dados=SimpleNamespace(
+                analise=resumo,
+                materias={
+                    "gerais": ["Língua Portuguesa"],
+                    "especificas": ["Tecnologia da Informação"],
+                    "topicos": {
+                        "Língua Portuguesa": ["Tópico detalhado"],
+                    },
+                },
+                fontes=[],
+            ),
+            bancas=[],
+        )
+
+        self.assertIn("Língua Portuguesa", html)
+        self.assertIn("Tecnologia da Informação", html)
+        self.assertNotIn("Tópico detalhado", html)
+
+
 if __name__ == "__main__":
     unittest.main()
