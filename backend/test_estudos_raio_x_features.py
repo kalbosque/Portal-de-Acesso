@@ -151,6 +151,69 @@ class EstudosRaioXFeatureTests(unittest.TestCase):
         self.assertEqual(conteudo[0]["topicos"][0]["texto"], "Leitura e interpretação de textos")
         self.assertEqual(conteudo[3]["topicos"][1]["texto"], "Clima organizacional")
 
+    def test_reads_only_the_programmatic_section_for_the_selected_cargo(self):
+        cargo = "Técnico Judiciário - Área Apoio Especializado - Especialidade Tecnologia da Informação"
+        edital_text = f"""
+        1.8 O conteúdo programático consta do Anexo III deste edital.
+        Remuneração inicial para Analista Judiciário.
+        ANEXO III
+        CONTEÚDO PROGRAMÁTICO
+        CONHECIMENTOS GERAIS
+        (PARA TODOS OS CARGOS/ÁREAS/ESPECIALIDADES)
+
+        Língua Portuguesa
+        Domínio da ortografia oficial. Emprego da acentuação gráfica.
+
+        Matemática e Raciocínio-Lógico
+        Números inteiros e racionais; frações e operações com frações.
+
+        Legislação
+        Lei nº 8.112/1990 e alterações. Processo administrativo disciplinar.
+        Dos Direitos e Vantagens: Do Vencimento e da Remuneração, Das Vantagens, Das Férias, Das Licenças e Dos Afastamentos; Do Regime Disciplinar: Dos Deveres, Das Proibições, Da Acumulação, Das Responsabilidades e Das Penalidades.
+
+        CONHECIMENTOS ESPECÍFICOS - NÍVEL TÉCNICO
+        TÉCNICO JUDICIÁRIO - ÁREA APOIO ESPECIALIZADO - ESPECIALIDADE TECNOLOGIA DA INFORMAÇÃO
+        Fundamentos de Computação: componentes de hardware e software.
+        Redes de computadores: protocolos TCP/IP; endereçamento IPv4 e IPv6.
+
+        ANEXO IV
+        CRONOGRAMA DE PROVAS
+        """
+
+        paginas = [
+            "1.8 O conteúdo programático consta do Anexo III deste edital.",
+            "Prova discursiva sobre tema de interesse geral.",
+            edital_text,
+            "ANEXO IV\nCRONOGRAMA DE PROVAS",
+        ]
+        conteudo = _conteudo_para_verticalizar(edital_text, cargo, paginas)
+        por_materia = {materia["materia"]: materia["topicos"] for materia in conteudo}
+        textos = [
+            topico["texto"]
+            for materia in conteudo
+            for topico in materia["topicos"]
+        ]
+
+        self.assertEqual(
+            list(por_materia)[:3],
+            [
+                "Língua Portuguesa",
+                "Matemática e Raciocínio-Lógico",
+                "Legislação",
+            ],
+        )
+        self.assertEqual(len(por_materia), 4)
+        self.assertTrue(all(materia["pagina"] == 3 for materia in conteudo))
+        self.assertTrue(any(
+            materia.startswith("Conhecimentos Específicos - TÉCNICO JUDICIÁRIO")
+            for materia in por_materia
+        ))
+        self.assertIn("Emprego da acentuação gráfica", textos)
+        self.assertTrue(any("IPv4 e IPv6" in texto for texto in textos))
+        self.assertFalse(any("Remuneração inicial" in texto for texto in textos))
+        self.assertFalse(any("CRONOGRAMA" in texto for texto in textos))
+        self.assertTrue(all(len(texto) <= 2000 for texto in textos))
+
     def test_preserves_intro_text_and_does_not_treat_nested_numbers_as_subjects(self):
         edital_text = """
         CARGO: ANALISTA DE REDES

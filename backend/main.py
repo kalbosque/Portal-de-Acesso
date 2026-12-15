@@ -1664,9 +1664,43 @@ def _prioridades_raio_x(materias: dict) -> list[dict]:
     resultado.extend({"materia": materia, "prioridade": "M\u00e9dia", "motivo": "Base geral prevista no edital"} for materia in gerais)
     return resultado
 
+
+def _extrair_secao_conteudo_programatico(texto: str) -> str | None:
+    linhas = (texto or "").splitlines()
+    inicio = None
+    for indice, linha in enumerate(linhas):
+        normalizada = _normalizar_raio_x(linha).strip(" .:-")
+        if (
+            "conteudo programatico" in normalizada
+            and len(normalizada) <= 180
+            and not any(termo in normalizada for termo in ("consta do", "constantes do"))
+        ):
+            contexto_anexo = linhas[max(0, indice - 3):indice + 1]
+            if any(
+                re.match(
+                    r"^anexo\s+(?:[ivxlcdm]+|\d+)\b",
+                    _normalizar_raio_x(item).strip(),
+                )
+                for item in contexto_anexo
+            ):
+                inicio = indice
+    if inicio is None:
+        return None
+
+    fim = len(linhas)
+    for indice in range(inicio + 1, len(linhas)):
+        normalizada = _normalizar_raio_x(linhas[indice]).strip()
+        if re.match(r"^anexo\s+(?:[ivxlcdm]+|\d+)\b", normalizada):
+            fim = indice
+            break
+    return "\n".join(linhas[inicio:fim])
+
+
 def _extrair_contexto_cargo(texto: str, cargo: str) -> tuple[str, bool, str]:
     """Limita a leitura ao trecho do cargo, em vez de pesquisar o edital inteiro."""
-    linhas = [linha.strip() for linha in (texto or "").splitlines() if linha.strip()]
+    texto_programatico = _extrair_secao_conteudo_programatico(texto) or texto or ""
+    linhas = [linha.strip() for linha in texto_programatico.splitlines() if linha.strip()]
+    fim_conteudo = len(linhas)
     if not linhas or not cargo.strip():
         return "", False, ""
     cargo_normalizado = re.sub(r"[-–—]+", " ", _normalizar_raio_x(cargo))
@@ -1679,20 +1713,7 @@ def _extrair_contexto_cargo(texto: str, cargo: str) -> tuple[str, bool, str]:
         return texto or "", False, ""
     melhor = None
     maior = 0
-    # Restringe a busca ao Anexo III, onde ficam as matérias. O mesmo cargo
-    # também aparece na tabela de vagas e no Anexo IV, mas esses trechos não
-    # contêm o conteúdo programático.
-    inicio_conteudo = 0
-    fim_conteudo = len(linhas)
-    for indice, linha in enumerate(linhas):
-        marcador = _normalizar_raio_x(linha)
-        if "anexo iii" in marcador and "conteudo programatico" in marcador:
-            inicio_conteudo = indice
-    for indice in range(inicio_conteudo + 1, len(linhas)):
-        if "anexo iv" in _normalizar_raio_x(linhas[indice]) and "atribuicoes" in _normalizar_raio_x(linhas[indice]):
-            fim_conteudo = indice
-            break
-    indices_busca = range(inicio_conteudo, fim_conteudo)
+    indices_busca = range(len(linhas))
     # Primeiro tenta a expressão completa, evitando confundir cargos que
     # possuem somente uma palavra em comum, como Farmácia e Endemias.
     for indice in indices_busca:
@@ -1752,7 +1773,7 @@ def _extrair_contexto_cargo(texto: str, cargo: str) -> tuple[str, bool, str]:
         # Sem localizar o cargo com seguranÃ§a, nunca usa o edital inteiro
         # como conteÃºdo especÃ­fico, pois isso mistura outros cargos.
         return "", False, ""
-    inicio = max(0, melhor - 5)
+    inicio = melhor
     # Alguns editais listam as disciplinas e os conteúdos programáticos em
     # várias páginas. O limite anterior de 90 linhas cortava matérias válidas.
     fim = min(fim_conteudo, melhor + 300)
@@ -1767,14 +1788,20 @@ def _extrair_contexto_cargo(texto: str, cargo: str) -> tuple[str, bool, str]:
 
 def _extrair_contexto_geral(texto: str) -> str:
     """Lê somente blocos explicitamente comuns a todos os cargos."""
-    linhas = [linha.strip() for linha in (texto or "").splitlines() if linha.strip()]
+    texto_programatico = _extrair_secao_conteudo_programatico(texto) or texto or ""
+    linhas = [linha.strip() for linha in texto_programatico.splitlines()]
     marcadores = ("conhecimentos gerais", "conhecimentos básicos", "conteúdo comum", "prova de conhecimentos gerais")
-    trechos = []
     for indice, linha in enumerate(linhas):
         normalizada = _normalizar_raio_x(linha)
         if any(_normalizar_raio_x(marcador) in normalizada for marcador in marcadores):
-            trechos.extend(linhas[max(0, indice - 2):min(len(linhas), indice + 180)])
-    return "\n".join(dict.fromkeys(trechos))
+            fim = len(linhas)
+            for proximo in range(indice + 1, len(linhas)):
+                normalizada_proxima = _normalizar_raio_x(linhas[proximo])
+                if normalizada_proxima.startswith("conhecimentos especificos"):
+                    fim = proximo
+                    break
+            return "\n".join(linhas[indice:fim])
+    return ""
 
 def _extrair_materias_edital(texto: str) -> dict:
     """Extrai matérias somente do trecho selecionado do cargo."""
@@ -1859,7 +1886,37 @@ def _extrair_topicos_verticalizados(texto: str, materias: list[str]) -> dict[str
 
 def _pagina_da_materia(paginas: list[str], materia: str) -> int | None:
     procurada = _normalizar_raio_x(materia).strip(" .:-")
-    for numero, pagina in enumerate(paginas or [], start=1):
+    paginas = paginas or []
+    inicio_programatico = next(
+        (
+            indice
+            for indice, pagina in enumerate(paginas)
+            if any(
+                (
+                    _normalizar_raio_x(linha).strip(" .:-") == "conteudo programatico"
+                    or re.match(
+                        r"^anexo\s+(?:[ivxlcdm]+|\d+)\b.*conteudo programatico",
+                        _normalizar_raio_x(linha).strip(),
+                    )
+                )
+                for linha in (pagina or "").splitlines()
+            )
+        ),
+        None,
+    )
+    if inicio_programatico is not None:
+        for indice in range(inicio_programatico, len(paginas)):
+            pagina = paginas[indice] or ""
+            for linha in pagina.splitlines():
+                if _normalizar_raio_x(linha).strip(" .:-") == procurada:
+                    return indice + 1
+            if indice > inicio_programatico and any(
+                re.match(r"^anexo\s+(?:[ivxlcdm]+|\d+)\b", _normalizar_raio_x(linha).strip())
+                for linha in pagina.splitlines()
+            ):
+                return None
+        return None
+    for numero, pagina in enumerate(paginas, start=1):
         for linha in (pagina or "").splitlines():
             if _normalizar_raio_x(linha).strip(" .:-") == procurada:
                 return numero
@@ -1878,6 +1935,26 @@ def _dividir_topico_verticalizado(texto_topico: str) -> list[str]:
     if restante:
         partes.append(restante)
     return partes
+
+
+def _separar_topicos_programaticos(texto: str) -> list[str]:
+    conteudo = re.sub(r"\s+", " ", texto or "").strip()
+    if not conteudo:
+        return []
+    segmentos = re.split(
+        r";\s+|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ])",
+        conteudo,
+    )
+    topicos = []
+    for segmento in segmentos:
+        topico = re.sub(
+            r"^\s*(?:\d{1,2}(?:\.\d+)*[.)-]|[IVXLCDM]{1,5}[.)-]|[a-z][.)-])\s+",
+            "",
+            segmento,
+        ).strip(" \t.;:-")
+        if topico:
+            topicos.extend(_dividir_topico_verticalizado(topico))
+    return topicos
 
 
 def _extrair_materias_genericas_verticalizadas(
@@ -1932,11 +2009,24 @@ def _extrair_materias_genericas_verticalizadas(
                 if not eh_titulo_case(titulo) or not subordinados.search(seguintes):
                     return None
             if not numerado and not maiusculo:
-                if linha.endswith((".", "!", "?", ";")) or not eh_titulo_case(titulo):
+                if (
+                    len(titulo) > 100
+                    or linha.endswith((".", "!", "?", ";"))
+                    or not eh_titulo_case(titulo)
+                ):
                     return None
                 seguintes = " ".join(linhas[indice + 1:indice + 9])
                 if not marcadores_topico.search(seguintes):
-                    return None
+                    proxima_linha = next(
+                        (linha_seguinte for linha_seguinte in linhas[indice + 1:] if linha_seguinte),
+                        "",
+                    )
+                    if (
+                        len(titulo) > 100
+                        or not proxima_linha
+                        or eh_titulo_case(proxima_linha)
+                    ):
+                        return None
 
         normalizado = _normalizar_raio_x(titulo).strip(" .:-")
         if (
@@ -1954,11 +2044,13 @@ def _extrair_materias_genericas_verticalizadas(
                 "programa das provas",
                 "prova objetiva ",
                 "provas objetivas ",
+                "para todos os cargos",
             ))
             or (
                 normalizado.startswith(("conhecimentos gerais", "conhecimentos basicos"))
                 and ("cargo" in normalizado or "todos os cargos" in normalizado)
             )
+            or normalizado.startswith("conhecimentos especificos nivel")
             or (normalizado.startswith("conhecimentos especificos") and "cargo" in normalizado)
         ):
             return None
@@ -1970,11 +2062,11 @@ def _extrair_materias_genericas_verticalizadas(
         if marcadores:
             topicos = []
             prefixo = conteudo_bloco[:marcadores[0].start()].strip(" \t.;:-")
-            topicos.extend(_dividir_topico_verticalizado(prefixo))
+            topicos.extend(_separar_topicos_programaticos(prefixo))
             for indice, marcador in enumerate(marcadores):
                 fim = marcadores[indice + 1].start() if indice + 1 < len(marcadores) else len(conteudo_bloco)
                 item = conteudo_bloco[marcador.end():fim].strip(" \t.;:-")
-                topicos.extend(_dividir_topico_verticalizado(item))
+                topicos.extend(_separar_topicos_programaticos(item))
             return topicos
 
         topicos = []
@@ -1990,7 +2082,7 @@ def _extrair_materias_genericas_verticalizadas(
         if atual:
             topicos.extend(_dividir_topico_verticalizado(atual))
         elif conteudo_bloco:
-            topicos.extend(_dividir_topico_verticalizado(conteudo_bloco))
+            topicos.extend(_separar_topicos_programaticos(conteudo_bloco))
         return topicos
 
     cabecalhos = [
@@ -2034,6 +2126,42 @@ def _conteudo_para_verticalizar(
     materias_salvas: dict | None = None,
 ) -> list[dict]:
     materias_especializadas = _materias_analista_sistemas_rondonia(cargo, texto)
+    if not materias_especializadas:
+        texto_programatico = _extrair_secao_conteudo_programatico(texto)
+        if texto_programatico:
+            contexto_geral = _extrair_contexto_geral(texto_programatico)
+            conteudo = _extrair_materias_genericas_verticalizadas(
+                contexto_geral,
+                paginas,
+            )
+            cargo_texto, cargo_encontrado, cargo_linha = _extrair_contexto_cargo(
+                texto_programatico,
+                cargo,
+            )
+            if cargo_encontrado:
+                linhas_cargo = cargo_texto.splitlines()
+                indice_cargo = next(
+                    (
+                        indice
+                        for indice, linha in enumerate(linhas_cargo)
+                        if _normalizar_raio_x(linha).strip() == _normalizar_raio_x(cargo_linha).strip()
+                    ),
+                    -1,
+                )
+                corpo_cargo = "\n".join(linhas_cargo[indice_cargo + 1:]) if indice_cargo >= 0 else cargo_texto
+                topicos_especificos = _separar_topicos_programaticos(corpo_cargo)
+                if topicos_especificos:
+                    conteudo.append({
+                        "materia": f"Conhecimentos Específicos - {cargo_linha}",
+                        "pagina": _pagina_da_materia(paginas or [], cargo_linha),
+                        "topicos": [
+                            {"texto": topico, "status": "nao_iniciado"}
+                            for topico in topicos_especificos
+                        ],
+                    })
+            if conteudo:
+                return conteudo
+
     materias = materias_especializadas
     if not materias:
         materias = materias_salvas if isinstance(materias_salvas, dict) else {}
