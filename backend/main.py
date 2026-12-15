@@ -1866,13 +1866,174 @@ def _pagina_da_materia(paginas: list[str], materia: str) -> int | None:
     return None
 
 
+def _extrair_materias_genericas_verticalizadas(
+    texto: str,
+    paginas: list[str] | None = None,
+) -> list[dict]:
+    linhas = [linha.strip() for linha in (texto or "").splitlines()]
+    marcadores_topico = re.compile(
+        r"(?<![A-Za-z0-9])(?:\d{1,2}(?:\.\d{1,3}){0,3}[.)-]|[IVXLCDM]{1,5}[.)-]|[a-z][.)-])\s+"
+    )
+    secoes = {
+        "conhecimentos gerais",
+        "conhecimentos basicos",
+        "conhecimentos especificos",
+        "conteudo programatico",
+        "programa das provas",
+        "provas objetivas",
+        "prova objetiva",
+        "nivel medio",
+        "nivel superior",
+        "todos os cargos",
+    }
+    conectivos = {"a", "as", "ao", "aos", "da", "das", "de", "do", "dos", "e", "em", "para"}
+
+    def eh_titulo_case(titulo: str) -> bool:
+        palavras = re.findall(r"[A-Za-zÀ-ÿ]+", titulo)
+        return bool(palavras) and all(
+            palavra[0].isupper() or palavra.casefold() in conectivos
+            for palavra in palavras
+        )
+
+    def cabecalho_materia(indice: int) -> str | None:
+        linha = linhas[indice]
+        if re.match(r"^\d{1,2}(?:\.\d+)+[.)]?\s+", linha):
+            return None
+        explicito = re.match(
+            r"^(?:disciplina|mat[eé]ria)\s*[:\-–]\s*(.+)$",
+            linha,
+            flags=re.IGNORECASE,
+        )
+        if explicito:
+            titulo = explicito.group(1).strip(" .:-")
+        else:
+            numerado = re.match(r"^(\d{1,2})\s*[.)-]\s+(.+)$", linha)
+            titulo = numerado.group(2).strip(" .:-") if numerado else linha.strip(" .:-")
+            maiusculo = any(letra.isalpha() for letra in titulo) and titulo == titulo.upper()
+            if numerado and not maiusculo:
+                subordinados = re.compile(
+                    rf"(?<!\d){re.escape(numerado.group(1))}(?:\.\d+)+[.)-]\s+"
+                )
+                seguintes = " ".join(linhas[indice + 1:indice + 9])
+                if not eh_titulo_case(titulo) or not subordinados.search(seguintes):
+                    return None
+            if not numerado and not maiusculo:
+                if linha.endswith((".", "!", "?", ";")) or not eh_titulo_case(titulo):
+                    return None
+                seguintes = " ".join(linhas[indice + 1:indice + 9])
+                if not marcadores_topico.search(seguintes):
+                    return None
+
+        normalizado = _normalizar_raio_x(titulo).strip(" .:-")
+        if (
+            not titulo
+            or len(titulo) > 180
+            or normalizado in secoes
+            or normalizado.startswith((
+                "anexo ",
+                "cargo ",
+                "cargo:",
+                "conteudo programatico",
+                "edital ",
+                "nivel medio ",
+                "nivel superior ",
+                "programa das provas",
+                "prova objetiva ",
+                "provas objetivas ",
+            ))
+            or (
+                normalizado.startswith(("conhecimentos gerais", "conhecimentos basicos"))
+                and ("cargo" in normalizado or "todos os cargos" in normalizado)
+            )
+            or (normalizado.startswith("conhecimentos especificos") and "cargo" in normalizado)
+        ):
+            return None
+        return titulo
+
+    def quebrar_topico(texto_topico: str) -> list[str]:
+        partes = []
+        restante = texto_topico.strip()
+        while len(restante) > 2000:
+            corte = restante.rfind(" ", 0, 1900)
+            if corte <= 0:
+                corte = 1900
+            partes.append(restante[:corte].strip())
+            restante = restante[corte:].strip()
+        if restante:
+            partes.append(restante)
+        return partes
+
+    def extrair_topicos(bloco: list[str]) -> list[str]:
+        conteudo_bloco = re.sub(r"\s+", " ", " ".join(bloco)).strip()
+        marcadores = list(marcadores_topico.finditer(conteudo_bloco))
+        if marcadores:
+            topicos = []
+            prefixo = conteudo_bloco[:marcadores[0].start()].strip(" \t.;:-")
+            topicos.extend(quebrar_topico(prefixo))
+            for indice, marcador in enumerate(marcadores):
+                fim = marcadores[indice + 1].start() if indice + 1 < len(marcadores) else len(conteudo_bloco)
+                item = conteudo_bloco[marcador.end():fim].strip(" \t.;:-")
+                topicos.extend(quebrar_topico(item))
+            return topicos
+
+        topicos = []
+        atual = ""
+        for linha in bloco:
+            item_bullet = re.match(r"^\s*[-–—•▪●○*]\s*(.+)$", linha)
+            if item_bullet:
+                if atual:
+                    topicos.extend(quebrar_topico(atual))
+                atual = item_bullet.group(1).strip()
+            elif atual and linha:
+                atual = f"{atual} {linha}"
+        if atual:
+            topicos.extend(quebrar_topico(atual))
+        elif conteudo_bloco:
+            topicos.extend(quebrar_topico(conteudo_bloco))
+        return topicos
+
+    cabecalhos = [
+        (indice, nome)
+        for indice in range(len(linhas))
+        if (nome := cabecalho_materia(indice))
+    ]
+    materias = []
+    indices_por_materia = {}
+    for posicao, (inicio, nome) in enumerate(cabecalhos):
+        fim = cabecalhos[posicao + 1][0] if posicao + 1 < len(cabecalhos) else len(linhas)
+        topicos = extrair_topicos(linhas[inicio + 1:fim])
+        if not topicos:
+            continue
+        chave = _normalizar_raio_x(nome).strip(" .:-")
+        if chave in indices_por_materia:
+            existente = materias[indices_por_materia[chave]]
+            existentes = {_normalizar_raio_x(item["texto"]) for item in existente["topicos"]}
+            for topico in topicos:
+                chave_topico = _normalizar_raio_x(topico)
+                if chave_topico not in existentes:
+                    existente["topicos"].append({"texto": topico, "status": "nao_iniciado"})
+                    existentes.add(chave_topico)
+            continue
+        indices_por_materia[chave] = len(materias)
+        materias.append({
+            "materia": nome,
+            "pagina": _pagina_da_materia(paginas or [], nome),
+            "topicos": [
+                {"texto": topico, "status": "nao_iniciado"}
+                for topico in topicos
+            ],
+        })
+    return materias
+
+
 def _conteudo_para_verticalizar(
     texto: str,
     cargo: str,
     paginas: list[str] | None = None,
     materias_salvas: dict | None = None,
 ) -> list[dict]:
-    materias = _materias_analista_sistemas_rondonia(cargo, texto)
+    materias_especializadas = _materias_analista_sistemas_rondonia(cargo, texto)
+    materias = materias_especializadas
     if not materias:
         materias = materias_salvas if isinstance(materias_salvas, dict) else {}
     if not materias.get("gerais") and not materias.get("especificas"):
@@ -1914,6 +2075,68 @@ def _conteudo_para_verticalizar(
                 if str(topico).strip()
             ],
         })
+
+    if not materias_especializadas:
+        cargo_texto, cargo_encontrado, cargo_linha = _extrair_contexto_cargo(texto, cargo)
+        contexto_geral = _extrair_contexto_geral(texto)
+        linhas_gerais = []
+        for linha in contexto_geral.splitlines():
+            normalizada = _normalizar_raio_x(linha).strip(" .:-")
+            if (
+                normalizada.startswith("conhecimentos especificos")
+                and "todos os cargos" not in normalizada
+            ) or re.match(r"^cargo\s*[:\-]", normalizada):
+                break
+            linhas_gerais.append(linha)
+        fontes = ["\n".join(linhas_gerais).strip()]
+        if cargo_encontrado:
+            normalizada_cargo = _normalizar_raio_x(cargo_linha).strip()
+            linhas_cargo = cargo_texto.splitlines()
+            indice_cargo = next(
+                (
+                    indice
+                    for indice, linha in enumerate(linhas_cargo)
+                    if _normalizar_raio_x(linha).strip() == normalizada_cargo
+                ),
+                -1,
+            )
+            if indice_cargo >= 0:
+                cargo_texto = "\n".join(linhas_cargo[indice_cargo + 1:])
+            fontes.append(cargo_texto)
+        conteudo_generico = _extrair_materias_genericas_verticalizadas(
+            "\n".join(fonte for fonte in fontes if fonte),
+            paginas,
+        )
+        if conteudo_generico:
+            secoes_genericas = {
+                "conhecimentos gerais",
+                "conhecimentos basicos",
+                "conhecimentos especificos",
+            }
+            por_nome = {}
+            conteudo = [
+                materia_existente
+                for materia_existente in conteudo
+                if _normalizar_raio_x(materia_existente["materia"]).strip(" .:-") not in secoes_genericas
+            ]
+            for materia_existente in conteudo:
+                por_nome[_normalizar_raio_x(materia_existente["materia"]).strip(" .:-")] = materia_existente
+            for materia_nova in conteudo_generico:
+                chave = _normalizar_raio_x(materia_nova["materia"]).strip(" .:-")
+                existente = por_nome.get(chave)
+                if not existente:
+                    conteudo.append(materia_nova)
+                    por_nome[chave] = materia_nova
+                    continue
+                existentes = {
+                    _normalizar_raio_x(topico["texto"])
+                    for topico in existente["topicos"]
+                }
+                existente["topicos"].extend(
+                    topico
+                    for topico in materia_nova["topicos"]
+                    if _normalizar_raio_x(topico["texto"]) not in existentes
+                )
     return conteudo
 
 

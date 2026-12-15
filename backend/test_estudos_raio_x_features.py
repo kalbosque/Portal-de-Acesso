@@ -116,6 +116,62 @@ class EstudosRaioXFeatureTests(unittest.TestCase):
             ["concluido", "revisar", "nao_iniciado"],
         )
 
+    def test_extracts_unlisted_subjects_from_common_edital_layouts(self):
+        edital_text = """
+        CONTEÚDO PROGRAMÁTICO
+        CONHECIMENTOS GERAIS
+        1. LÍNGUA PORTUGUESA
+        1.1. Leitura e interpretação de textos.
+        1.2. Ortografia oficial.
+        2) Tecnologia da Informação
+        2.1. Hardware e software.
+        2.2. Segurança da informação.
+        CONHECIMENTOS ESPECÍFICOS
+        CARGO: ANALISTA DE REDES
+        REDES DE COMPUTADORES
+        1. Modelos OSI e TCP/IP.
+        2. Roteamento e comutação.
+        Disciplina: Gestão de Pessoas
+        a) Gestão estratégica.
+        b) Clima organizacional.
+        """
+
+        conteudo = _conteudo_para_verticalizar(edital_text, "Analista de Redes")
+
+        self.assertEqual(
+            [materia["materia"] for materia in conteudo],
+            [
+                "Língua Portuguesa",
+                "Tecnologia da Informação",
+                "REDES DE COMPUTADORES",
+                "Gestão de Pessoas",
+            ],
+        )
+        self.assertEqual([len(materia["topicos"]) for materia in conteudo], [2, 2, 2, 2])
+        self.assertEqual(conteudo[0]["topicos"][0]["texto"], "Leitura e interpretação de textos")
+        self.assertEqual(conteudo[3]["topicos"][1]["texto"], "Clima organizacional")
+
+    def test_preserves_intro_text_and_does_not_treat_nested_numbers_as_subjects(self):
+        edital_text = """
+        CARGO: ANALISTA DE REDES
+        REDES DE COMPUTADORES
+        Introdução aos conteúdos deste eixo.
+        1.1. Modelos de referência.
+        1.2. Protocolos de rede.
+        """
+
+        conteudo = _conteudo_para_verticalizar(edital_text, "Analista de Redes")
+
+        self.assertEqual([materia["materia"] for materia in conteudo], ["REDES DE COMPUTADORES"])
+        self.assertEqual(
+            [topico["texto"] for topico in conteudo[0]["topicos"]],
+            [
+                "Introdução aos conteúdos deste eixo",
+                "Modelos de referência",
+                "Protocolos de rede",
+            ],
+        )
+
 
 class EstudosEditalVerticalizadoScheduleTests(unittest.TestCase):
     def setUp(self):
