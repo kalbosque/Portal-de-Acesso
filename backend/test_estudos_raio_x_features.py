@@ -1,6 +1,23 @@
+import asyncio
+import json
+import re
 import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
-from main import _materias_analista_sistemas_rondonia
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+from sqlmodel import Session, SQLModel, create_engine, select
+
+import main
+from main import (
+    _conteudo_para_verticalizar,
+    _materias_analista_sistemas_rondonia,
+    _normalizar_conteudo_verticalizado,
+    EstudoConcurso,
+    EstudoEditalVerticalizado,
+    EstudoPlano,
+)
 
 
 class EstudosRaioXFeatureTests(unittest.TestCase):
@@ -53,6 +70,217 @@ class EstudosRaioXFeatureTests(unittest.TestCase):
                 edital_text,
             )
         )
+
+    def test_verticalizes_all_topics_for_the_rondonia_analyst(self):
+        edital_text = """
+        LÍNGUA PORTUGUESA
+        HISTÓRIA E GEOGRAFIA DE RONDÔNIA
+        CONHECIMENTOS TRANSVERSAIS
+        CONHECIMENTOS ESPECÍFICOS - ANALISTA JUDICIÁRIO - ANALISTA DE SISTEMAS
+        """
+
+        conteudo = _conteudo_para_verticalizar(
+            edital_text,
+            "Analista Judiciário - Analista de Sistemas",
+        )
+
+        self.assertEqual(len(conteudo), 4)
+        self.assertEqual([len(materia["topicos"]) for materia in conteudo], [6, 3, 6, 16])
+        self.assertEqual(conteudo[0]["pagina"], "42")
+        self.assertEqual(conteudo[-1]["pagina"], "44–46")
+
+    def test_preserves_matching_topic_status_and_rejects_invalid_status(self):
+        existente = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Língua Portuguesa",
+                "topicos": [
+                    {"texto": "Regras de acentuação", "status": "concluido"},
+                    {"texto": "Crase", "status": "revisar"},
+                ],
+            }
+        ])
+
+        atualizada = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Lingua Portuguesa",
+                "topicos": [
+                    {"texto": "Regras de acentuação", "status": "apagado"},
+                    {"texto": "Crase"},
+                    {"texto": "Concordância"},
+                ],
+            }
+        ], existente)
+
+        self.assertEqual(
+            [topico["status"] for topico in atualizada[0]["topicos"]],
+            ["concluido", "revisar", "nao_iniciado"],
+        )
+
+
+class EstudosEditalVerticalizadoScheduleTests(unittest.TestCase):
+    def setUp(self):
+        self.engine_original = main.engine
+        self.engine = create_engine("sqlite://")
+        SQLModel.metadata.create_all(self.engine)
+        main.engine = self.engine
+
+    def tearDown(self):
+        main.engine = self.engine_original
+        self.engine.dispose()
+
+    def _criar_concurso_e_edital(self, conteudo):
+        with Session(self.engine) as session:
+            concurso = EstudoConcurso(
+                usuario_id=1,
+                nome="Concurso de teste",
+                cargo="Analista",
+                ativo=True,
+                modo_quadro="semanal",
+            )
+            session.add(concurso)
+            session.commit()
+            session.refresh(concurso)
+            session.add(EstudoEditalVerticalizado(
+                usuario_id=1,
+                concurso_id=concurso.id,
+                conteudo_json=json.dumps(conteudo),
+            ))
+            session.commit()
+            return concurso.id
+
+    def test_weekly_action_preserves_existing_cell_and_fills_empty_cells(self):
+        concurso_id = self._criar_concurso_e_edital([
+            {
+                "materia": "Português",
+                "topicos": [
+                    {"texto": "Tópico pendente 1", "status": "nao_iniciado"},
+                    {"texto": "Tópico pendente 2", "status": "revisar"},
+                ],
+            }
+        ])
+        hoje = datetime.now().date()
+        semana_inicio = hoje - timedelta(days=hoje.weekday())
+        with Session(self.engine) as session:
+            existente = EstudoPlano(
+                usuario_id=1,
+                concurso_id=concurso_id,
+                semana_inicio=semana_inicio,
+                materia="Matéria preexistente",
+                dias_semana="Segunda",
+                dia_semana="Segunda",
+                slot=0,
+                horario_inicio="21:00",
+                horario_fim="22:00",
+            )
+            session.add(existente)
+            session.commit()
+            id_existente = existente.id
+
+        resposta = asyncio.run(main.adicionar_topicos_ao_quadro(
+            SimpleNamespace(cookies={"user_id": "1"})
+        ))
+        resposta_repetida = asyncio.run(main.adicionar_topicos_ao_quadro(
+            SimpleNamespace(cookies={"user_id": "1"})
+        ))
+
+        with Session(self.engine) as session:
+            planos = session.exec(
+                select(EstudoPlano).where(
+                    EstudoPlano.usuario_id == 1,
+                    EstudoPlano.concurso_id == concurso_id,
+                    EstudoPlano.semana_inicio == semana_inicio,
+                )
+            ).all()
+        plano_preservado = next(plano for plano in planos if plano.id == id_existente)
+        self.assertEqual(resposta.status_code, 303)
+        self.assertIn("erro=sem_pendentes", resposta_repetida.headers["location"])
+        self.assertEqual(plano_preservado.materia, "Matéria preexistente")
+        self.assertEqual(len(planos), 3)
+        self.assertEqual(
+            {plano.materia for plano in planos} - {"Matéria preexistente"},
+            {"Português: Tópico pendente 1", "Português: Tópico pendente 2"},
+        )
+
+    def test_weekly_action_refuses_to_change_a_simple_existing_plan(self):
+        concurso_id = self._criar_concurso_e_edital([
+            {
+                "materia": "Português",
+                "topicos": [{"texto": "Tópico pendente", "status": "nao_iniciado"}],
+            }
+        ])
+        hoje = datetime.now().date()
+        semana_inicio = hoje - timedelta(days=hoje.weekday())
+        with Session(self.engine) as session:
+            session.add(EstudoPlano(
+                usuario_id=1,
+                concurso_id=concurso_id,
+                semana_inicio=semana_inicio,
+                materia="Plano simples",
+                dias_semana="Segunda",
+            ))
+            session.commit()
+
+        resposta = asyncio.run(main.adicionar_topicos_ao_quadro(
+            SimpleNamespace(cookies={"user_id": "1"})
+        ))
+
+        with Session(self.engine) as session:
+            planos = session.exec(
+                select(EstudoPlano).where(
+                    EstudoPlano.usuario_id == 1,
+                    EstudoPlano.concurso_id == concurso_id,
+                    EstudoPlano.semana_inicio == semana_inicio,
+                )
+            ).all()
+        self.assertIn("erro=quadro_ocupado", resposta.headers["location"])
+        self.assertEqual([plano.materia for plano in planos], ["Plano simples"])
+
+
+class EstudosEditalVerticalizadoTemplateTests(unittest.TestCase):
+    def test_status_forms_keep_the_original_subject_and_topic_indexes(self):
+        template_dir = Path(__file__).parent / "templates"
+        loader = ChoiceLoader([
+            DictLoader({"base.html": "{% block content %}{% endblock %}"}),
+            FileSystemLoader(str(template_dir)),
+        ])
+        template = Environment(loader=loader).get_template("estudos_edital_verticalizado.html")
+        html = template.render(
+            config=SimpleNamespace(APP_NAME="Portal"),
+            concurso_ativo=SimpleNamespace(nome="TJRO", cargo="Analista", modo_quadro="semanal"),
+            registro_edital=SimpleNamespace(edital_nome="Edital", cargo="Analista"),
+            conteudo_edital=[
+                {"materia": "Português", "pagina": "42", "topicos": [
+                    {"texto": "Tópico A", "status": "nao_iniciado"},
+                    {"texto": "Tópico B", "status": "nao_iniciado"},
+                ]},
+                {"materia": "História", "pagina": "42", "topicos": [
+                    {"texto": "Tópico C", "status": "nao_iniciado"},
+                ]},
+            ],
+            analise_disponivel=None,
+            modo_editor=False,
+            origem_preview="",
+            erro=None,
+            salvo=None,
+            atualizado=None,
+            filtro_status="todos",
+            contagem_status={"nao_iniciado": 3, "estudando": 0, "concluido": 0, "revisar": 0},
+            total_topicos=3,
+            total_concluidos=0,
+            percentual_concluido=0,
+            quadro_quantidade=None,
+            quadro_restante=None,
+        )
+
+        indices = [
+            (int(materia), int(topico))
+            for materia, topico in re.findall(
+                r'name="materia_index" value="(\d+)"\s*>\s*'
+                r'<input type="hidden" name="topico_index" value="(\d+)"',
+                html,
+            )
+        ]
+        self.assertEqual(indices, [(0, 0), (0, 1), (1, 0)])
 
 
 if __name__ == "__main__":

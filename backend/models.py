@@ -340,6 +340,17 @@ class EstudoRaioXBanca(SQLModel, table=True):
     fontes_json: str = Field(default="[]")
     criado_em: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
 
+class EstudoEditalVerticalizado(SQLModel, table=True):
+    __tablename__ = "estudos_editais_verticalizados"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    usuario_id: int = Field(foreign_key="usuarios.id", index=True)
+    concurso_id: int = Field(foreign_key="estudos_concursos.id", index=True)
+    cargo: Optional[str] = Field(default=None, max_length=180)
+    edital_nome: Optional[str] = Field(default=None, max_length=255)
+    conteudo_json: str = Field(default="[]")
+    criado_em: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+    atualizado_em: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), index=True)
+
 class CofreSenha(SQLModel, table=True):
     __tablename__ = "cofre_senhas"
     id: Optional[int] = Field(default=None, primary_key=True)

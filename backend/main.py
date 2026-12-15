@@ -17,7 +17,7 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 from sqlmodel import Session, create_engine, select, func, SQLModel, desc
-from models import Usuario, Impressora, Impressao, Licenca, Chamado, ChamadoInteracao, TipoProblema, EquipamentoTI, MarmitaCardapio, MarmitaPedido, EstudoSessao, EstudoPlano, EstudoCronometro, EstudoRaioXBanca, EstudoConcurso
+from models import Usuario, Impressora, Impressao, Licenca, Chamado, ChamadoInteracao, TipoProblema, EquipamentoTI, MarmitaCardapio, MarmitaPedido, EstudoSessao, EstudoPlano, EstudoCronometro, EstudoRaioXBanca, EstudoConcurso, EstudoEditalVerticalizado
 import license_service
 import api_printers
 import api_reports
@@ -1813,6 +1813,170 @@ def _extrair_materias_edital(texto: str) -> dict:
         gerais.remove("Redação")
     return {"gerais": gerais, "especificas": especificas, "todas": gerais + especificas}
 
+_ESTUDO_EDITAL_STATUS = ("nao_iniciado", "estudando", "concluido", "revisar")
+
+
+def _extrair_topicos_verticalizados(texto: str, materias: list[str]) -> dict[str, list[str]]:
+    nomes_normalizados = {
+        _normalizar_raio_x(materia).strip(" .:-"): materia
+        for materia in materias
+    }
+    blocos = {materia: [] for materia in materias}
+    materia_atual = None
+    for linha in (texto or "").splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        normalizada = _normalizar_raio_x(linha).strip(" .:-")
+        cabecalho = nomes_normalizados.get(normalizada)
+        if cabecalho:
+            materia_atual = cabecalho
+            continue
+        if materia_atual and linha.isupper() and len(linha) < 140 and not re.match(r"^\d", linha):
+            materia_atual = None
+            continue
+        if materia_atual:
+            blocos[materia_atual].append(linha)
+
+    resultado = {}
+    padrao_topico = re.compile(
+        r"(?<![A-Za-z0-9])\d{1,2}(?:\.\d+)*[.)]\s+(?=[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ])"
+    )
+    for materia, linhas in blocos.items():
+        conteudo = re.sub(r"\s+", " ", " ".join(linhas)).strip()
+        marcadores = list(padrao_topico.finditer(conteudo))
+        topicos = []
+        if marcadores:
+            for indice, marcador in enumerate(marcadores):
+                fim = marcadores[indice + 1].start() if indice + 1 < len(marcadores) else len(conteudo)
+                item = conteudo[marcador.start():fim].strip()
+                item = re.sub(r"^\d{1,2}(?:\.\d+)*[.)]\s*", "", item).strip()
+                if item:
+                    topicos.append(item)
+        resultado[materia] = topicos
+    return resultado
+
+
+def _pagina_da_materia(paginas: list[str], materia: str) -> int | None:
+    procurada = _normalizar_raio_x(materia).strip(" .:-")
+    for numero, pagina in enumerate(paginas or [], start=1):
+        for linha in (pagina or "").splitlines():
+            if _normalizar_raio_x(linha).strip(" .:-") == procurada:
+                return numero
+    return None
+
+
+def _conteudo_para_verticalizar(
+    texto: str,
+    cargo: str,
+    paginas: list[str] | None = None,
+    materias_salvas: dict | None = None,
+) -> list[dict]:
+    materias = _materias_analista_sistemas_rondonia(cargo, texto)
+    if not materias:
+        materias = materias_salvas if isinstance(materias_salvas, dict) else {}
+    if not materias.get("gerais") and not materias.get("especificas"):
+        cargo_texto, cargo_encontrado, _ = _extrair_contexto_cargo(texto, cargo)
+        contexto_geral = _extrair_contexto_geral(texto)
+        materias_gerais = _extrair_materias_edital(contexto_geral or texto)["gerais"]
+        materias_especificas = _extrair_materias_edital(cargo_texto)["especificas"] if cargo_encontrado else []
+        materias = {
+            "gerais": materias_gerais,
+            "especificas": materias_especificas,
+            "todas": materias_gerais + materias_especificas,
+        }
+
+    nomes = list(dict.fromkeys(materias.get("gerais", []) + materias.get("especificas", [])))
+    topicos_por_materia = materias.get("topicos", {})
+    if not isinstance(topicos_por_materia, dict) or not topicos_por_materia:
+        topicos_por_materia = _extrair_topicos_verticalizados(texto, nomes)
+
+    paginas_especificas = {
+        "Língua Portuguesa": "42",
+        "História e Geografia de Rondônia": "42",
+        "Conhecimentos Transversais": "42–43",
+        "Conhecimentos Específicos - Analista Judiciário - Analista de Sistemas": "44–46",
+    }
+    conteudo = []
+    for materia in nomes:
+        topicos = topicos_por_materia.get(materia, [])
+        if not isinstance(topicos, list):
+            topicos = []
+        pagina = paginas_especificas.get(materia)
+        if pagina is None:
+            pagina = _pagina_da_materia(paginas or [], materia)
+        conteudo.append({
+            "materia": materia,
+            "pagina": pagina,
+            "topicos": [
+                {"texto": str(topico).strip(), "status": "nao_iniciado"}
+                for topico in topicos
+                if str(topico).strip()
+            ],
+        })
+    return conteudo
+
+
+def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = None) -> list[dict]:
+    if not isinstance(conteudo, list) or len(conteudo) > 100:
+        raise ValueError("A lista de matérias do edital é inválida.")
+    status_existente = {}
+    for materia_antiga in existente or []:
+        if not isinstance(materia_antiga, dict):
+            continue
+        nome_antigo = _normalizar_raio_x(str(materia_antiga.get("materia") or ""))
+        for topico_antigo in materia_antiga.get("topicos", []):
+            if isinstance(topico_antigo, dict):
+                chave_topico = _normalizar_raio_x(str(topico_antigo.get("texto") or ""))
+                status = topico_antigo.get("status")
+                if chave_topico and status in _ESTUDO_EDITAL_STATUS:
+                    status_existente[(nome_antigo, chave_topico)] = status
+
+    resultado = []
+    total_topicos = 0
+    total_caracteres = 0
+    for materia in conteudo:
+        if not isinstance(materia, dict):
+            raise ValueError("A lista contém uma matéria inválida.")
+        nome = str(materia.get("materia") or "").strip()
+        pagina = materia.get("pagina")
+        topicos = materia.get("topicos", [])
+        if not nome or len(nome) > 180 or not isinstance(topicos, list) or len(topicos) > 500:
+            raise ValueError("Confira o nome da matéria e seus tópicos.")
+        total_caracteres += len(nome)
+        topicos_normalizados = []
+        vistos = set()
+        for topico in topicos:
+            texto_original = topico.get("texto") if isinstance(topico, dict) else topico
+            texto_topico = str(texto_original or "").strip()
+            if not texto_topico:
+                continue
+            if len(texto_topico) > 2000:
+                raise ValueError("Cada tópico deve ter no máximo 2.000 caracteres.")
+            total_caracteres += len(texto_topico)
+            if total_caracteres > 900000:
+                raise ValueError("O conteúdo do edital é grande demais para salvar.")
+            chave = _normalizar_raio_x(texto_topico)
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            status_enviado = topico.get("status") if isinstance(topico, dict) else None
+            status = status_existente.get(
+                (_normalizar_raio_x(nome), chave),
+                status_enviado if status_enviado in _ESTUDO_EDITAL_STATUS else "nao_iniciado",
+            )
+            topicos_normalizados.append({"texto": texto_topico, "status": status})
+            total_topicos += 1
+            if total_topicos > 2000:
+                raise ValueError("O edital tem tópicos demais para salvar de uma só vez.")
+        resultado.append({
+            "materia": nome,
+            "pagina": str(pagina).strip()[:40] if pagina is not None else None,
+            "topicos": topicos_normalizados,
+        })
+    return resultado
+
+
 def get_active_study_contest(session: Session, usuario_id: int) -> EstudoConcurso:
     """Retorna o concurso ativo e vincula registros antigos ao primeiro concurso."""
     concursos = session.exec(
@@ -1895,6 +2059,11 @@ async def excluir_estudo_concurso(request: Request, concurso_id: int = Form(...)
             if not concurso or concurso.usuario_id != usuario_id:
                 return RedirectResponse(url="/estudos/concursos?mensagem=erro", status_code=303)
             era_ativo = bool(concurso.ativo)
+            for edital in session.exec(select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso_id,
+            )).all():
+                session.delete(edital)
             for plano in session.exec(select(EstudoPlano).where(EstudoPlano.concurso_id == concurso_id)).all():
                 session.delete(plano)
             for registro in session.exec(select(EstudoSessao).where(EstudoSessao.concurso_id == concurso_id)).all():
@@ -2202,6 +2371,420 @@ async def excluir_raio_x_banca(request: Request):
         session.commit()
     return RedirectResponse(url="/estudos/raio-x", status_code=303)
 
+
+def _renderizar_edital_verticalizado(
+    request: Request,
+    concurso: EstudoConcurso,
+    registro: EstudoEditalVerticalizado | None,
+    conteudo: list[dict],
+    analise_disponivel: EstudoRaioXBanca | None = None,
+    modo_editor: bool = False,
+    origem_preview: str = "",
+    erro: str | None = None,
+):
+    filtro_status = request.query_params.get("status", "todos")
+    if filtro_status not in ("todos",) + _ESTUDO_EDITAL_STATUS:
+        filtro_status = "todos"
+    contagem = {status: 0 for status in _ESTUDO_EDITAL_STATUS}
+    total_topicos = 0
+    for materia in conteudo:
+        for topico in materia.get("topicos", []):
+            status = topico.get("status", "nao_iniciado")
+            if status not in contagem:
+                status = "nao_iniciado"
+            contagem[status] += 1
+            total_topicos += 1
+    concluidos = contagem["concluido"]
+    return templates.TemplateResponse(
+        request=request,
+        name="estudos_edital_verticalizado.html",
+        context={
+            "config": APP_CONFIG,
+            "estudos_logo_url": _get_study_logo_url(),
+            "concurso_ativo": concurso,
+            "registro_edital": registro,
+            "conteudo_edital": conteudo,
+            "analise_disponivel": analise_disponivel,
+            "modo_editor": modo_editor,
+            "origem_preview": origem_preview,
+            "erro": erro or request.query_params.get("erro"),
+            "salvo": request.query_params.get("salvo"),
+            "atualizado": request.query_params.get("atualizado"),
+            "filtro_status": filtro_status,
+            "contagem_status": contagem,
+            "total_topicos": total_topicos,
+            "total_concluidos": concluidos,
+            "percentual_concluido": round(concluidos / total_topicos * 100) if total_topicos else 0,
+            "quadro_quantidade": request.query_params.get("quantidade"),
+            "quadro_restante": request.query_params.get("restante"),
+        },
+    )
+
+
+@app.get("/estudos/edital-verticalizado", response_class=HTMLResponse)
+async def view_edital_verticalizado(request: Request):
+    user_id = request.cookies.get("user_id")
+    if not user_id:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    try:
+        usuario_id = int(user_id)
+    except ValueError:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+
+    with Session(engine) as session:
+        concurso = get_active_study_contest(session, usuario_id)
+        registro = session.exec(
+            select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso.id,
+            )
+        ).first()
+        analise = session.exec(
+            select(EstudoRaioXBanca)
+            .where(EstudoRaioXBanca.usuario_id == usuario_id)
+            .order_by(desc(EstudoRaioXBanca.criado_em))
+        ).first()
+        if not concurso.cargo or not analise or _normalizar_raio_x(analise.cargo or "") != _normalizar_raio_x(concurso.cargo):
+            analise = None
+
+    conteudo = []
+    erro = request.query_params.get("erro")
+    if registro:
+        try:
+            conteudo = _normalizar_conteudo_verticalizado(json.loads(registro.conteudo_json or "[]"))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.exception("Conteúdo verticalizado inválido para o concurso %s", registro.concurso_id)
+            erro = "conteudo_salvo"
+    modo_editor = request.query_params.get("editar") == "1" and registro is not None
+    return _renderizar_edital_verticalizado(
+        request,
+        concurso,
+        registro,
+        conteudo,
+        analise_disponivel=analise,
+        modo_editor=modo_editor,
+        erro=erro,
+    )
+
+
+@app.post("/estudos/edital-verticalizado/importar-raio-x")
+async def importar_raio_x_verticalizado(request: Request, analise_id: int = Form(...)):
+    user_id = request.cookies.get("user_id")
+    if not user_id:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    try:
+        usuario_id = int(user_id)
+    except ValueError:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+
+    with Session(engine) as session:
+        concurso = get_active_study_contest(session, usuario_id)
+        analise = session.get(EstudoRaioXBanca, analise_id)
+        if not analise or analise.usuario_id != usuario_id:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=analise", status_code=303)
+        if not concurso.cargo or _normalizar_raio_x(analise.cargo or "") != _normalizar_raio_x(concurso.cargo):
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=cargo", status_code=303)
+        registro = session.exec(
+            select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso.id,
+            )
+        ).first()
+        try:
+            materias_salvas = json.loads(analise.materias_json or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.exception("Matérias inválidas na análise Raio-X %s", analise.id)
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=analise", status_code=303)
+        try:
+            existente = _normalizar_conteudo_verticalizado(
+                json.loads(registro.conteudo_json or "[]")
+            ) if registro else []
+            conteudo = _conteudo_para_verticalizar(
+                analise.edital_texto or "",
+                analise.cargo or concurso.cargo or "",
+                materias_salvas=materias_salvas if isinstance(materias_salvas, dict) else None,
+            )
+            preview = _normalizar_conteudo_verticalizado(conteudo, existente)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            logger.warning("Não foi possível preparar o Raio-X %s para verticalização: %s", analise.id, exc)
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=analise", status_code=303)
+
+    if not preview:
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_materias", status_code=303)
+    return _renderizar_edital_verticalizado(
+        request,
+        concurso,
+        registro,
+        preview,
+        modo_editor=True,
+        origem_preview=analise.edital_nome or "Análise do Raio-X",
+    )
+
+
+@app.post("/estudos/edital-verticalizado/importar")
+async def importar_edital_verticalizado(
+    request: Request,
+    edital: UploadFile = File(...),
+    cargo: str = Form(""),
+):
+    user_id = request.cookies.get("user_id")
+    if not user_id:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    try:
+        usuario_id = int(user_id)
+    except ValueError:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+
+    with Session(engine) as session:
+        concurso = get_active_study_contest(session, usuario_id)
+        registro = session.exec(
+            select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso.id,
+            )
+        ).first()
+        existente = []
+        if registro:
+            try:
+                existente = _normalizar_conteudo_verticalizado(json.loads(registro.conteudo_json or "[]"))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                logger.exception("Conteúdo verticalizado inválido para o concurso %s", registro.concurso_id)
+                return RedirectResponse(url="/estudos/edital-verticalizado?erro=conteudo_salvo", status_code=303)
+
+    cargo = cargo.strip() or (concurso.cargo or "").strip()
+    if not cargo:
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=cargo", status_code=303)
+    if not edital.filename or not edital.filename.lower().endswith(".pdf"):
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=pdf", status_code=303)
+    conteudo_binario = await edital.read(15 * 1024 * 1024 + 1)
+    if len(conteudo_binario) > 15 * 1024 * 1024:
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=tamanho", status_code=303)
+
+    try:
+        from io import BytesIO
+        from pypdf import PdfReader
+        reader = PdfReader(BytesIO(conteudo_binario))
+        paginas = [(pagina.extract_text() or "") for pagina in reader.pages]
+        texto = "\n".join(paginas)
+    except Exception:
+        logger.exception("Não foi possível extrair o edital verticalizado %s", edital.filename)
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=extracao", status_code=303)
+    if not texto.strip():
+        logger.warning("O edital %s não contém texto extraível para verticalização", edital.filename)
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_texto", status_code=303)
+
+    try:
+        preview = _normalizar_conteudo_verticalizado(
+            _conteudo_para_verticalizar(texto, cargo, paginas),
+            existente,
+        )
+    except (TypeError, ValueError) as exc:
+        logger.warning("Não foi possível montar a prévia do edital %s: %s", edital.filename, exc)
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=conteudo", status_code=303)
+    if not preview:
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_materias", status_code=303)
+
+    return _renderizar_edital_verticalizado(
+        request,
+        concurso,
+        registro,
+        preview,
+        modo_editor=True,
+        origem_preview=edital.filename,
+    )
+
+
+@app.post("/estudos/edital-verticalizado/salvar")
+async def salvar_edital_verticalizado(
+    request: Request,
+    edital_nome: str = Form(""),
+    conteudo_json: str = Form(...),
+):
+    user_id = request.cookies.get("user_id")
+    if not user_id:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    try:
+        usuario_id = int(user_id)
+    except ValueError:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    if len(conteudo_json) > 1_000_000:
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=tamanho_dados", status_code=303)
+
+    try:
+        conteudo_recebido = json.loads(conteudo_json)
+        with Session(engine) as session:
+            concurso = get_active_study_contest(session, usuario_id)
+            registro = session.exec(
+                select(EstudoEditalVerticalizado).where(
+                    EstudoEditalVerticalizado.usuario_id == usuario_id,
+                    EstudoEditalVerticalizado.concurso_id == concurso.id,
+                )
+            ).first()
+            existente = _normalizar_conteudo_verticalizado(
+                json.loads(registro.conteudo_json or "[]")
+            ) if registro else []
+            novo_conteudo = _normalizar_conteudo_verticalizado(conteudo_recebido, existente)
+            if not any(materia["topicos"] for materia in novo_conteudo):
+                raise ValueError("Adicione pelo menos um tópico antes de salvar.")
+            if registro:
+                registro.cargo = concurso.cargo
+                registro.edital_nome = edital_nome.strip()[:255] or registro.edital_nome
+                registro.conteudo_json = json.dumps(novo_conteudo, ensure_ascii=False)
+                registro.atualizado_em = datetime.now(timezone.utc)
+            else:
+                registro = EstudoEditalVerticalizado(
+                    usuario_id=usuario_id,
+                    concurso_id=concurso.id,
+                    cargo=concurso.cargo,
+                    edital_nome=edital_nome.strip()[:255] or None,
+                    conteudo_json=json.dumps(novo_conteudo, ensure_ascii=False),
+                )
+                session.add(registro)
+            session.commit()
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        logger.warning("Dados inválidos ao salvar edital verticalizado do usuário %s: %s", user_id, exc)
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=conteudo", status_code=303)
+    return RedirectResponse(url="/estudos/edital-verticalizado?salvo=1", status_code=303)
+
+
+@app.post("/estudos/edital-verticalizado/status")
+async def atualizar_status_topico_verticalizado(
+    request: Request,
+    materia_index: int = Form(...),
+    topico_index: int = Form(...),
+    status: str = Form(...),
+):
+    user_id = request.cookies.get("user_id")
+    if not user_id:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    try:
+        usuario_id = int(user_id)
+    except ValueError:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    if status not in _ESTUDO_EDITAL_STATUS or materia_index < 0 or topico_index < 0:
+        return RedirectResponse(url="/estudos/edital-verticalizado?erro=status", status_code=303)
+
+    with Session(engine) as session:
+        concurso = get_active_study_contest(session, usuario_id)
+        registro = session.exec(
+            select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso.id,
+            )
+        ).first()
+        if not registro:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_edital", status_code=303)
+        try:
+            conteudo = _normalizar_conteudo_verticalizado(json.loads(registro.conteudo_json or "[]"))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.exception("Conteúdo verticalizado inválido para atualização de status (%s)", registro.id)
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=conteudo_salvo", status_code=303)
+        if materia_index >= len(conteudo) or topico_index >= len(conteudo[materia_index]["topicos"]):
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=status", status_code=303)
+        conteudo[materia_index]["topicos"][topico_index]["status"] = status
+        registro.conteudo_json = json.dumps(conteudo, ensure_ascii=False)
+        registro.atualizado_em = datetime.now(timezone.utc)
+        session.add(registro)
+        session.commit()
+    return RedirectResponse(url="/estudos/edital-verticalizado?atualizado=1", status_code=303)
+
+
+@app.post("/estudos/edital-verticalizado/adicionar-quadro")
+async def adicionar_topicos_ao_quadro(request: Request):
+    user_id = request.cookies.get("user_id")
+    if not user_id:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+    try:
+        usuario_id = int(user_id)
+    except ValueError:
+        return RedirectResponse(url="/estudos/login", status_code=303)
+
+    hoje = datetime.now().date()
+    semana_inicio = hoje - timedelta(days=hoje.weekday())
+    dias = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+    horarios = [("21:00", "22:00"), ("22:15", "00:15")]
+    with Session(engine) as session:
+        concurso = get_active_study_contest(session, usuario_id)
+        if concurso.modo_quadro != "semanal":
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=modo_ciclo", status_code=303)
+        registro = session.exec(
+            select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso.id,
+            )
+        ).first()
+        if not registro:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_edital", status_code=303)
+        try:
+            conteudo = _normalizar_conteudo_verticalizado(json.loads(registro.conteudo_json or "[]"))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            logger.exception("Conteúdo verticalizado inválido para montar quadro (%s)", registro.id)
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=conteudo_salvo", status_code=303)
+        pendentes = [
+            f"{materia['materia']}: {topico['texto']}"
+            for materia in conteudo
+            for topico in materia["topicos"]
+            if topico["status"] in {"nao_iniciado", "revisar"}
+        ]
+        if not pendentes:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_pendentes", status_code=303)
+
+        existentes = session.exec(
+            select(EstudoPlano).where(
+                EstudoPlano.usuario_id == usuario_id,
+                EstudoPlano.concurso_id == concurso.id,
+                EstudoPlano.semana_inicio == semana_inicio,
+            )
+        ).all()
+        ja_no_quadro = {plano.materia for plano in existentes}
+        pendentes = [topico for topico in pendentes if topico not in ja_no_quadro]
+        if not pendentes:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=sem_pendentes", status_code=303)
+        tem_grade = any(plano.slot is not None for plano in existentes)
+        if existentes and not tem_grade:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=quadro_ocupado", status_code=303)
+        horarios_existentes = {
+            plano.slot: (plano.horario_inicio, plano.horario_fim)
+            for plano in existentes
+            if plano.slot is not None and plano.horario_inicio and plano.horario_fim
+        }
+        ocupados = {
+            (plano.slot, plano.dia_semana)
+            for plano in existentes
+            if plano.slot is not None and plano.dia_semana
+        }
+        vagas = [
+            (slot, dia)
+            for dia in dias
+            for slot in range(len(horarios))
+            if (slot, dia) not in ocupados
+        ]
+        if not vagas:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=quadro_cheio", status_code=303)
+
+        adicionados = min(len(vagas), len(pendentes))
+        for indice in range(adicionados):
+            slot, dia = vagas[indice]
+            horario = horarios_existentes.get(slot, horarios[slot])
+            session.add(EstudoPlano(
+                usuario_id=usuario_id,
+                concurso_id=concurso.id,
+                semana_inicio=semana_inicio,
+                materia=pendentes[indice],
+                dias_semana=dia,
+                dia_semana=dia,
+                slot=slot,
+                horario_inicio=horario[0],
+                horario_fim=horario[1],
+                meta_questoes=0,
+            ))
+        session.commit()
+    restantes = len(pendentes) - adicionados
+    return RedirectResponse(
+        url=f"/estudos/edital-verticalizado?quantidade={adicionados}&restante={restantes}",
+        status_code=303,
+    )
+
 @app.get("/estudos/grafico-semanal")
 async def estudos_grafico_semanal(request: Request, semana: str = None, assunto: str = None):
     user_id = request.cookies.get("user_id")
@@ -2477,6 +3060,7 @@ async def estudos_admin_usuario_excluir(request: Request, usuario_id: int = Form
         conn.execute(text("DELETE FROM estudos_recuperacao_codigos WHERE usuario_id = :usuario_id"), {"usuario_id": usuario_id})
         conn.execute(text("DELETE FROM estudos_cadastros_confirmacao WHERE lower(email) = lower(:email)"), {"email": usuario_email or ""})
         conn.execute(text("DELETE FROM estudos_raio_x_bancas WHERE usuario_id = :usuario_id"), {"usuario_id": usuario_id})
+        conn.execute(text("DELETE FROM estudos_editais_verticalizados WHERE usuario_id = :usuario_id"), {"usuario_id": usuario_id})
         conn.execute(text("DELETE FROM estudos_cronometros WHERE usuario_id = :usuario_id"), {"usuario_id": usuario_id})
         conn.execute(text("DELETE FROM estudos_planos WHERE usuario_id = :usuario_id"), {"usuario_id": usuario_id})
         conn.execute(text("DELETE FROM estudos_sessoes WHERE usuario_id = :usuario_id"), {"usuario_id": usuario_id})

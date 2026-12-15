@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+
+{% block title %}Edital Verticalizado | {{ config.APP_NAME }}{% endblock %}
+
+{% block content %}
+<main class="mx-auto max-w-7xl px-4 py-8">
+    <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+            <a href="/estudos" class="text-xs font-bold text-sky-300 hover:text-sky-200">← Voltar para Estudos</a>
+            <p class="mt-4 text-[10px] font-black uppercase tracking-[0.2em] text-amber-300">Organização por assunto</p>
+            <h1 class="mt-2 text-3xl font-black text-white">Edital verticalizado</h1>
+            <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-400">Acompanhe seu estudo por tópico. O conteúdo e o progresso ficam separados por concurso e não alteram seu quadro até você pedir.</p>
+        </div>
+        <a href="/estudos/concursos" class="rounded-xl border border-white/10 bg-slate-900/70 px-4 py-3 text-xs font-black uppercase tracking-widest text-slate-300 hover:text-white">Trocar concurso</a>
+    </div>
+
+    <section class="mb-5 rounded-2xl border border-sky-500/20 bg-slate-900/60 p-4">
+        <p class="text-[10px] font-black uppercase tracking-[0.18em] text-sky-300">Concurso ativo</p>
+        <p class="mt-1 text-lg font-black text-white">{{ concurso_ativo.nome }}</p>
+        <p class="mt-1 text-sm text-slate-400">Cargo: {{ concurso_ativo.cargo or 'Configure o cargo em Meus concursos antes de importar o edital.' }}</p>
+    </section>
+
+    {% if salvo %}
+    <div role="status" class="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">Edital verticalizado salvo. Seu progresso fica guardado neste concurso.</div>
+    {% endif %}
+    {% if atualizado %}
+    <div role="status" class="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">Progresso do tópico atualizado.</div>
+    {% endif %}
+    {% if quadro_quantidade %}
+    <div role="status" class="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+        Adicionados {{ quadro_quantidade }} tópico(s) aos horários vazios desta semana. {% if quadro_restante|int > 0 %}{{ quadro_restante }} tópico(s) ficaram para depois porque não havia mais horários livres.{% endif %}
+    </div>
+    {% endif %}
+    {% if erro %}
+    <div role="alert" class="mb-5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        {% if erro == 'cargo' %}Configure o cargo em Meus concursos para importar o edital certo.{% elif erro == 'analise' %}Não foi possível preparar a análise salva. Confira o cargo ativo e tente enviar o PDF novamente.{% elif erro == 'pdf' %}Envie um arquivo PDF válido.{% elif erro == 'tamanho' %}O PDF deve ter no máximo 15 MB.{% elif erro == 'extracao' %}Não foi possível ler este PDF. Tente uma cópia com texto selecionável.{% elif erro == 'sem_texto' %}Este PDF não contém texto selecionável para importar.{% elif erro == 'sem_materias' %}Não identifiquei matérias neste cargo. Confira o cargo ativo ou use a revisão manual.{% elif erro == 'conteudo' %}Confira os nomes das matérias e tópicos. Cada tópico pode ter até 2.000 caracteres.{% elif erro == 'tamanho_dados' %}O conteúdo enviado é grande demais. Revise e salve em partes menores.{% elif erro == 'conteudo_salvo' %}Os dados salvos deste edital não puderam ser lidos. Reimporte o PDF para recuperar o conteúdo.{% elif erro == 'status' %}Não foi possível atualizar esse tópico. Recarregue a página e tente novamente.{% elif erro == 'sem_edital' %}Salve um edital verticalizado antes de usar essa opção.{% elif erro == 'modo_ciclo' %}A montagem preenche somente o quadro semanal; seu modo atual é Ciclo de Estudos, então nada foi alterado.{% elif erro == 'sem_pendentes' %}Não há tópicos pendentes ou marcados para revisar.{% elif erro == 'quadro_ocupado' %}Esta semana já tem um plano simples. Ele foi preservado; escolha outra semana ou limpe o quadro antes de adicionar tópicos.{% elif erro == 'quadro_cheio' %}Não há horários vazios nesta semana. Seu quadro foi preservado.{% else %}Não foi possível completar a operação. Confira os dados e tente novamente.{% endif %}
+    </div>
+    {% endif %}
+
+    {% if modo_editor %}
+    <section class="rounded-3xl border border-amber-500/25 bg-slate-900/70 p-5 sm:p-6">
+        <div class="mb-5">
+            <p class="text-[10px] font-black uppercase tracking-[0.18em] text-amber-300">Revise antes de salvar</p>
+            <h2 class="mt-2 text-xl font-black text-white">Matérias e tópicos encontrados</h2>
+            <p class="mt-2 text-sm leading-6 text-slate-400">A extração pode precisar de correções. Edite os nomes, remova itens ou acrescente tópicos. Só depois de salvar o progresso começa a ser acompanhado.</p>
+            {% if origem_preview %}<p class="mt-2 text-xs text-slate-500">Origem: {{ origem_preview }}</p>{% endif %}
+        </div>
+        <form id="editalVerticalizadoEditor" method="post" action="/estudos/edital-verticalizado/salvar" class="space-y-4">
+            <input type="hidden" name="edital_nome" value="{{ origem_preview or (registro_edital.edital_nome if registro_edital else '') }}">
+            <textarea id="conteudoVerticalizadoJson" name="conteudo_json" class="hidden"></textarea>
+            <div id="materiasVerticalizadas" class="space-y-4">
+                {% for materia in conteudo_edital %}
+                <section class="materia-editor rounded-2xl border border-white/10 bg-slate-950/50 p-4" data-pagina="{{ materia.pagina or '' }}">
+                    <div class="flex flex-col gap-2 sm:flex-row">
+                        <label class="flex-1 text-xs font-bold text-slate-300">Matéria
+                            <input data-materia-nome value="{{ materia.materia }}" maxlength="180" required class="mt-1 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-sm text-white">
+                        </label>
+                        <button type="button" data-remover-materia class="self-end rounded-lg border border-rose-500/20 px-3 py-2 text-xs font-bold text-rose-300 hover:bg-rose-500/10">Remover matéria</button>
+                    </div>
+                    {% if materia.pagina %}<p class="mt-2 text-[10px] text-slate-500">Página de referência: {{ materia.pagina }}</p>{% endif %}
+                    <div data-lista-topicos class="mt-3 space-y-2">
+                        {% for topico in materia.topicos %}
+                        <div class="linha-topico flex gap-2">
+                            <textarea data-texto-topico rows="2" maxlength="2000" class="min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs leading-5 text-slate-200">{{ topico.texto }}</textarea>
+                            <button type="button" data-remover-topico class="rounded-lg px-2 text-rose-300 hover:bg-rose-500/10" aria-label="Remover tópico">×</button>
+                        </div>
+                        {% else %}
+                        <div class="linha-topico flex gap-2">
+                            <textarea data-texto-topico rows="2" maxlength="2000" placeholder="Digite um tópico desta matéria" class="min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs leading-5 text-slate-200"></textarea>
+                            <button type="button" data-remover-topico class="rounded-lg px-2 text-rose-300 hover:bg-rose-500/10" aria-label="Remover tópico">×</button>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <button type="button" data-adicionar-topico class="mt-3 rounded-lg border border-sky-500/20 px-3 py-2 text-[11px] font-bold text-sky-200 hover:bg-sky-500/10">+ Adicionar tópico</button>
+                </section>
+                {% endfor %}
+            </div>
+            <p id="erroEditorVerticalizado" role="alert" class="hidden rounded-lg border border-rose-500/20 bg-rose-500/10 p-3 text-xs text-rose-200"></p>
+            <div class="flex flex-wrap gap-2 border-t border-white/10 pt-4">
+                <button type="button" id="adicionarMateriaVerticalizada" class="rounded-xl border border-white/10 px-4 py-3 text-xs font-bold text-slate-200 hover:bg-white/5">+ Adicionar matéria</button>
+                <button type="submit" class="rounded-xl bg-emerald-500 px-5 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-emerald-400">Salvar edital verticalizado</button>
+                <a href="/estudos/edital-verticalizado" class="rounded-xl border border-white/10 px-4 py-3 text-xs font-bold text-slate-300 hover:bg-white/5">Cancelar</a>
+            </div>
+        </form>
+        <template id="modeloMateriaVerticalizada">
+            <section class="materia-editor rounded-2xl border border-white/10 bg-slate-950/50 p-4" data-pagina="">
+                <div class="flex flex-col gap-2 sm:flex-row">
+                    <label class="flex-1 text-xs font-bold text-slate-300">Matéria
+                        <input data-materia-nome maxlength="180" required class="mt-1 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-sm text-white">
+                    </label>
+                    <button type="button" data-remover-materia class="self-end rounded-lg border border-rose-500/20 px-3 py-2 text-xs font-bold text-rose-300 hover:bg-rose-500/10">Remover matéria</button>
+                </div>
+                <div data-lista-topicos class="mt-3 space-y-2"></div>
+                <button type="button" data-adicionar-topico class="mt-3 rounded-lg border border-sky-500/20 px-3 py-2 text-[11px] font-bold text-sky-200 hover:bg-sky-500/10">+ Adicionar tópico</button>
+            </section>
+        </template>
+        <template id="modeloTopicoVerticalizado">
+            <div class="linha-topico flex gap-2">
+                <textarea data-texto-topico rows="2" maxlength="2000" placeholder="Digite um tópico desta matéria" class="min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs leading-5 text-slate-200"></textarea>
+                <button type="button" data-remover-topico class="rounded-lg px-2 text-rose-300 hover:bg-rose-500/10" aria-label="Remover tópico">×</button>
+            </div>
+        </template>
+    </section>
+    {% else %}
+    <div class="mb-5 grid gap-4 lg:grid-cols-2">
+        {% if analise_disponivel %}
+        <section class="rounded-2xl border border-emerald-500/20 bg-slate-900/60 p-5">
+            <p class="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-300">Já analisado no Raio-X</p>
+            <h2 class="mt-2 text-lg font-black text-white">{{ analise_disponivel.edital_nome or 'Edital salvo' }}</h2>
+            <p class="mt-1 text-xs text-slate-400">Use a análise do cargo ativo para montar uma prévia sem enviar o PDF novamente.</p>
+            <form method="post" action="/estudos/edital-verticalizado/importar-raio-x" class="mt-4">
+                <input type="hidden" name="analise_id" value="{{ analise_disponivel.id }}">
+                <button class="rounded-xl bg-emerald-500 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-emerald-400">Preparar prévia do Raio-X</button>
+            </form>
+        </section>
+        {% endif %}
+        <details class="rounded-2xl border border-sky-500/20 bg-slate-900/60 p-5" {% if not registro_edital %}open{% endif %}>
+            <summary class="cursor-pointer text-sm font-black text-white">{% if registro_edital %}Importar ou atualizar por PDF{% else %}Importar edital PDF{% endif %}</summary>
+            <p class="mt-2 text-xs leading-5 text-slate-400">O arquivo é lido localmente pelo sistema para criar uma prévia editável. Limite de 15 MB; PDFs digitalizados sem texto selecionável podem não ser reconhecidos.</p>
+            <form method="post" action="/estudos/edital-verticalizado/importar" enctype="multipart/form-data" class="mt-4 space-y-3">
+                <label class="block text-xs font-bold text-slate-300">Cargo do concurso ativo
+                    <input value="{{ concurso_ativo.cargo or '' }}" readonly class="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-300">
+                </label>
+                <label class="block text-xs font-bold text-slate-300">Arquivo PDF
+                    <input type="file" name="edital" accept="application/pdf,.pdf" required class="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-xs text-slate-300">
+                </label>
+                <button {% if not concurso_ativo.cargo %}disabled{% endif %} class="rounded-xl bg-sky-500 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50">Ler e revisar conteúdo</button>
+            </form>
+        </details>
+    </div>
+
+    {% if registro_edital %}
+    <section class="mb-5 rounded-3xl border border-emerald-500/20 bg-slate-900/60 p-5">
+        <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+                <p class="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-300">Progresso por tópico</p>
+                <h2 class="mt-1 text-xl font-black text-white">{{ registro_edital.edital_nome or 'Edital salvo' }}</h2>
+                <p class="mt-1 text-xs text-slate-400">{{ total_concluidos }} de {{ total_topicos }} tópicos concluídos · {{ registro_edital.cargo or concurso_ativo.cargo }}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="/estudos/edital-verticalizado?editar=1" class="rounded-xl border border-white/10 px-4 py-3 text-xs font-bold text-slate-200 hover:bg-white/5">Editar matérias e tópicos</a>
+                {% if concurso_ativo.modo_quadro == 'semanal' and (contagem_status.nao_iniciado + contagem_status.revisar) > 0 %}
+                <form method="post" action="/estudos/edital-verticalizado/adicionar-quadro" onsubmit="return appConfirmForm(event, 'Vou preencher apenas os horários vazios desta semana com tópicos pendentes. Nenhum horário já preenchido será substituído.', {title:'Adicionar ao quadro semanal'});">
+                    <button class="rounded-xl bg-sky-500 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-sky-400">Adicionar pendentes ao quadro</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+        <div class="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
+            <div class="h-full rounded-full bg-emerald-400 transition-all" style="width: {{ percentual_concluido }}%"></div>
+        </div>
+        <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            <span>Não iniciado: {{ contagem_status.nao_iniciado }}</span>
+            <span>Estudando: {{ contagem_status.estudando }}</span>
+            <span>Revisar: {{ contagem_status.revisar }}</span>
+            <span>Concluído: {{ contagem_status.concluido }}</span>
+        </div>
+    </section>
+
+    {% if conteudo_edital %}
+    <form method="get" action="/estudos/edital-verticalizado" class="mb-4 flex flex-wrap items-center gap-2">
+        <label for="filtroTopicoStatus" class="text-xs font-bold text-slate-300">Filtrar tópicos</label>
+        <select id="filtroTopicoStatus" name="status" onchange="this.form.submit()" class="rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-white">
+            <option value="todos" {% if filtro_status == 'todos' %}selected{% endif %}>Todos</option>
+            <option value="nao_iniciado" {% if filtro_status == 'nao_iniciado' %}selected{% endif %}>Não iniciados</option>
+            <option value="estudando" {% if filtro_status == 'estudando' %}selected{% endif %}>Estudando</option>
+            <option value="revisar" {% if filtro_status == 'revisar' %}selected{% endif %}>Revisar</option>
+            <option value="concluido" {% if filtro_status == 'concluido' %}selected{% endif %}>Concluídos</option>
+        </select>
+    </form>
+    <div class="space-y-3">
+        {% for materia in conteudo_edital %}
+        {% set materia_index = loop.index0 %}
+        {% set resumo = namespace(total=0, concluidos=0) %}
+        {% for topico in materia.topicos %}
+            {% set resumo.total = resumo.total + 1 %}
+            {% if topico.status == 'concluido' %}{% set resumo.concluidos = resumo.concluidos + 1 %}{% endif %}
+        {% endfor %}
+        <details class="rounded-2xl border border-white/10 bg-slate-900/60">
+            <summary class="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-4">
+                <span class="font-black text-white">{{ materia.materia }}</span>
+                <span class="text-xs text-slate-400">{{ resumo.concluidos }}/{{ resumo.total }} concluídos{% if materia.pagina %} · página {{ materia.pagina }}{% endif %}</span>
+            </summary>
+            <div class="space-y-2 border-t border-white/10 p-4">
+                {% if materia.topicos %}
+                    {% for topico in materia.topicos %}
+                    {% if filtro_status == 'todos' or topico.status == filtro_status %}
+                    <div class="flex flex-col gap-3 rounded-xl border border-white/5 bg-slate-950/50 p-3 sm:flex-row sm:items-start sm:justify-between">
+                        <p class="min-w-0 flex-1 text-sm leading-6 text-slate-200">{{ loop.index }}. {{ topico.texto }}</p>
+                        <form method="post" action="/estudos/edital-verticalizado/status" class="shrink-0">
+                            <input type="hidden" name="materia_index" value="{{ materia_index }}">
+                            <input type="hidden" name="topico_index" value="{{ loop.index0 }}">
+                            <select name="status" aria-label="Status do tópico" onchange="this.form.submit()" class="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-white sm:w-40">
+                                <option value="nao_iniciado" {% if topico.status == 'nao_iniciado' %}selected{% endif %}>Não iniciado</option>
+                                <option value="estudando" {% if topico.status == 'estudando' %}selected{% endif %}>Estudando</option>
+                                <option value="revisar" {% if topico.status == 'revisar' %}selected{% endif %}>Revisar</option>
+                                <option value="concluido" {% if topico.status == 'concluido' %}selected{% endif %}>Concluído</option>
+                            </select>
+                        </form>
+                    </div>
+                    {% endif %}
+                    {% endfor %}
+                {% else %}
+                <p class="text-sm text-amber-200">Não foi possível separar tópicos automaticamente nesta matéria. Use “Editar matérias e tópicos” para cadastrá-los.</p>
+                {% endif %}
+            </div>
+        </details>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="rounded-2xl border border-dashed border-white/10 bg-slate-900/40 p-8 text-center text-sm text-slate-400">A prévia foi salva sem matérias detectadas. Importe outro PDF ou revise o cargo configurado.</div>
+    {% endif %}
+    {% else %}
+    <section class="rounded-3xl border border-dashed border-white/10 bg-slate-900/40 p-8 text-center">
+        <h2 class="text-lg font-black text-white">Seu edital verticalizado aparecerá aqui</h2>
+        <p class="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-400">Envie o PDF ou aproveite uma análise do Raio-X. Revise a estrutura antes de salvar; depois acompanhe cada tópico sem mexer no quadro de horários.</p>
+    </section>
+    {% endif %}
+    {% endif %}
+</main>
+
+{% if modo_editor %}
+<script>
+(() => {
+    const form = document.getElementById('editalVerticalizadoEditor');
+    const lista = document.getElementById('materiasVerticalizadas');
+    const modeloMateria = document.getElementById('modeloMateriaVerticalizada');
+    const modeloTopico = document.getElementById('modeloTopicoVerticalizado');
+    const campoJson = document.getElementById('conteudoVerticalizadoJson');
+    const erro = document.getElementById('erroEditorVerticalizado');
+
+    const adicionarTopico = (materia) => {
+        materia.querySelector('[data-lista-topicos]').appendChild(modeloTopico.content.cloneNode(true));
+    };
+
+    lista.addEventListener('click', (event) => {
+        const botao = event.target.closest('button');
+        if (!botao) return;
+        const materia = botao.closest('.materia-editor');
+        if (botao.hasAttribute('data-adicionar-topico')) adicionarTopico(materia);
+        if (botao.hasAttribute('data-remover-topico')) botao.closest('.linha-topico').remove();
+        if (botao.hasAttribute('data-remover-materia')) materia.remove();
+    });
+
+    document.getElementById('adicionarMateriaVerticalizada').addEventListener('click', () => {
+        const nova = modeloMateria.content.cloneNode(true);
+        lista.appendChild(nova);
+        const ultima = lista.lastElementChild;
+        adicionarTopico(ultima);
+        ultima.querySelector('[data-materia-nome]').focus();
+    });
+
+    form.addEventListener('submit', (event) => {
+        const materias = Array.from(lista.querySelectorAll('.materia-editor'))
+            .map((card) => ({
+                materia: card.querySelector('[data-materia-nome]').value.trim(),
+                pagina: card.dataset.pagina || null,
+                topicos: Array.from(card.querySelectorAll('[data-texto-topico]'))
+                    .map((campo) => campo.value.trim())
+                    .filter(Boolean)
+                    .map((texto) => ({ texto }))
+            }))
+            .filter((materia) => materia.materia);
+        if (!materias.length || !materias.some((materia) => materia.topicos.length)) {
+            event.preventDefault();
+            erro.textContent = 'Informe pelo menos uma matéria e um tópico antes de salvar.';
+            erro.classList.remove('hidden');
+            return;
+        }
+        campoJson.value = JSON.stringify(materias);
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}
