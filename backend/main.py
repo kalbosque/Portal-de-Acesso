@@ -1530,6 +1530,68 @@ def _materias_tecnico_informatica() -> dict:
     especificas = ["Conhecimentos Específicos de Informática"]
     return {"gerais": gerais, "especificas": especificas, "todas": gerais + especificas}
 
+def _materias_analista_sistemas_rondonia(cargo: str, texto: str) -> dict | None:
+    cargo_normalizado = re.sub(r"\s+", " ", _normalizar_raio_x(cargo)).strip()
+    texto_normalizado = re.sub(r"\s+", " ", _normalizar_raio_x(texto))
+    cargo_analista_sistemas = "analista judiciario" in cargo_normalizado and "analista de sistemas" in cargo_normalizado
+    edital_rondonia = (
+        "lingua portuguesa" in texto_normalizado
+        and "historia e geografia de rondonia" in texto_normalizado
+        and "conhecimentos transversais" in texto_normalizado
+        and "conhecimentos especificos" in texto_normalizado
+    )
+    if not cargo_analista_sistemas or not edital_rondonia:
+        return None
+
+    gerais = [
+        "Língua Portuguesa",
+        "História e Geografia de Rondônia",
+        "Conhecimentos Transversais",
+    ]
+    especificas = ["Conhecimentos Específicos - Analista Judiciário - Analista de Sistemas"]
+    topicos = {
+        "Língua Portuguesa": [
+            "Construção, gêneros, interpretação e organização do texto.",
+            "Semântica, campos vocabulares e uso de tempos e modos verbais.",
+            "Classes gramaticais, formação de palavras e flexões nominais e verbais.",
+            "Sintaxe, coordenação e subordinação, concordância, regência, colocação pronominal, coesão, ortografia, acentuação, crase e pontuação.",
+            "Reescrita de frases por substituição, deslocamento e paralelismo.",
+            "Variação linguística e norma culta.",
+        ],
+        "História e Geografia de Rondônia": [
+            "Ocupação e povoamento: missões jesuíticas, mineração, entradas e bandeiras, escravismo, contrabando e rotas fluviais nos vales do Guaporé e Madeira.",
+            "Economia e sociedade nos séculos XIX e XX: borracha, poaia e castanha, ferrovia, desenvolvimento regional, formação do Estado, produção atual, questões socioambientais e populações tradicionais.",
+            "Ambiente amazônico e suas estruturas físicas e ambientais.",
+        ],
+        "Conhecimentos Transversais": [
+            "Governança e gestão pública, formação do Estado brasileiro, gestão estratégica e por competências, projetos, riscos e integridade; Resoluções TJRO 205/2021, 298/2023 e 306/2023, Resolução CNJ 325/2020 e Lei 14.133/2021.",
+            "Transparência e acesso à informação (Lei 12.527/2011 e Decreto 7.724/2012), LGPD (Lei 13.709/2018), privacidade, proteção de dados, ética e prevenção ao assédio e à discriminação; Resoluções CNJ 363/2021 e TJRO 199/2021, 309/2023 e 307/2023.",
+            "Diversidade e inclusão, grupos vulnerabilizados, legislação protetiva e ações afirmativas; Lei 13.146/2015 e Resoluções CNJ 401/2021, 255/2018, 520/2023 e 425/2021.",
+            "Meio ambiente e sustentabilidade, educação ambiental (Lei 9.795/1999), Resolução CNJ 400/2021 e plano de sustentabilidade do Poder Judiciário.",
+            "Legislação institucional de Rondônia e do TJRO: regime dos servidores (LC 68/1992), plano de carreira (LC 568/2010), regimento interno e organização judiciária (Lei Estadual 94/1993).",
+            "Windows 11, arquivos e pastas, Google Workspace, agenda, tarefas, reuniões, Gmail, editores de texto, navegadores e segurança digital básica.",
+        ],
+        "Conhecimentos Específicos - Analista Judiciário - Analista de Sistemas": [
+            "Estruturas de dados e algoritmos, linguagens, tipos e representação de dados, busca e ordenação, complexidade, exploração de dados e aprendizado de máquina.",
+            "Engenharia e arquitetura de software: ciclo de vida, métodos ágeis, qualidade, versionamento, testes, requisitos, usabilidade, orientação a objetos, padrões, APIs, microsserviços, Java/Spring, persistência e mensageria.",
+            "Desenvolvimento web e móvel: Python, Java, Kotlin, JavaScript e frameworks citados no edital; HTML, CSS, UX, Ajax, SPA/PWA, Android, iOS, Flutter, React e SQLite.",
+            "Governança de TIC, gestão de projetos (PMBOK, Agile, Scrum e Kanban), ferramentas de planejamento, gestão de riscos e contratações de TIC conforme normas do CNJ.",
+            "Virtualização e sistemas operacionais: VMware vSphere/ESXi, nuvens AWS/Google/Azure, ambientes híbridos, Windows Server e Linux, automação, imagens e segurança de instâncias.",
+            "Servidores físicos e hiperconvergência, servidores web e Java, hospedagem em nuvem, DHCP, DNS, Active Directory, NTP e serviços de e-mail e seus protocolos.",
+            "Armazenamento escalável, VMware vSAN, servidores de arquivos, MinIO/Kubernetes e armazenamento de objetos, blocos e arquivos em nuvem, incluindo ciclo de vida dos dados.",
+            "Redes e modelos OSI/TCP-IP, endereçamento e sub-redes, LAN/WAN/Wi-Fi, roteamento, SDN/NFV, redes em nuvem, CDN, alta disponibilidade e QoS.",
+            "DevOps e automação: CI/CD, contêineres, Kubernetes/OpenShift, Helm, GitLab, Terraform, Ansible, balanceamento de carga e service mesh.",
+            "Bancos relacionais e NoSQL, modelagem, normalização, SQL, transações, desempenho, segurança, Oracle, PostgreSQL, MongoDB, mineração de dados, OLAP, ETL e bancos gerenciados em nuvem.",
+            "Segurança da informação: normas ISO/NIST, gestão de riscos, firewalls, PAM, antimalware, SIEM, análise de comportamento, hardening, TLS, segurança de contêineres e redes, backup, recuperação de desastres, OWASP, DevSecOps e LGPD.",
+            "Criptografia simétrica e assimétrica, hashes, chaves, algoritmos, assinaturas digitais, certificados e PKI.",
+            "Autenticação e controle de acesso: Active Directory, RBAC, MFA, OAuth 2, JWT, SAML, SSO e Keycloak; também tópicos de IA, aprendizado de máquina e processamento de dados.",
+            "Normas da PDPJ-Br e do PJe: Resolução CNJ 522/2023, Resolução 335/2020, Portarias 252/2020, 253/2020, 131/2021 e 162/2021 e Resolução 396/2021, sobre governança, requisitos, desenvolvimento e segurança cibernética.",
+            "Direito Administrativo: organização administrativa, princípios, órgãos e agentes públicos, processo e atos administrativos, poderes, controles, improbidade e responsabilidade civil do Estado.",
+            "Direito Constitucional e direitos humanos: Constituição, direitos e garantias, organização político-administrativa, administração pública, Poder Judiciário, CNJ, Ministério Público, Advocacia e Defensoria Pública.",
+        ],
+    }
+    return {"gerais": gerais, "especificas": especificas, "todas": gerais + especificas, "topicos": topicos}
+
 def _eh_edital_ipam_tecnico_informatica(cargo: str, texto: str) -> bool:
     return _eh_tecnico_informatica(cargo) and "ipam" in _normalizar_raio_x(texto)
 
@@ -1885,6 +1947,7 @@ async def view_raio_x_banca(request: Request, analise_id: int = None):
         return RedirectResponse(url="/estudos/login")
     usuario_id = int(user_id)
     with Session(engine) as session:
+        concurso_ativo = get_active_study_contest(session, usuario_id)
         historico = session.exec(select(EstudoRaioXBanca).where(EstudoRaioXBanca.usuario_id == usuario_id).order_by(desc(EstudoRaioXBanca.criado_em))).all()
         analise = session.get(EstudoRaioXBanca, analise_id) if analise_id else (historico[0] if historico else None)
         if analise and analise.usuario_id != usuario_id:
@@ -1916,6 +1979,12 @@ async def view_raio_x_banca(request: Request, analise_id: int = None):
             materias_ipam = _materias_ipam_por_cargo(analise.cargo or linha_salva)
             if materias_ipam:
                 materias_salvas = materias_ipam
+        materias_analista_sistemas = _materias_analista_sistemas_rondonia(
+            analise.cargo or linha_salva,
+            analise.edital_texto or "",
+        )
+        if materias_analista_sistemas:
+            materias_salvas = materias_analista_sistemas
         for grupo in ("gerais", "especificas"):
             unicas = []
             vistas = set()
@@ -1938,13 +2007,16 @@ async def view_raio_x_banca(request: Request, analise_id: int = None):
         dados["analise"].setdefault("formato", detalhes_atual["formato"])
         dados["analise"].setdefault("armadilhas_banca", detalhes_atual["armadilhas"])
         dados["analise"]["prioridades"] = _prioridades_raio_x(materias_salvas)
-    return templates.TemplateResponse(request=request, name="estudos_raio_x.html", context={"config": APP_CONFIG, "bancas": sorted(RAIO_X_BANCAS), "historico": historico, "analise": analise, "dados": dados, "estudos_logo_url": _get_study_logo_url()})
+    return templates.TemplateResponse(request=request, name="estudos_raio_x.html", context={"config": APP_CONFIG, "bancas": sorted(RAIO_X_BANCAS), "historico": historico, "analise": analise, "dados": dados, "cargo_configurado": concurso_ativo.cargo or "", "erro_pdf": request.query_params.get("erro"), "estudos_logo_url": _get_study_logo_url()})
 
 @app.post("/estudos/raio-x")
 async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: str = Form(""), edital: UploadFile = File(...)):
     user_id = request.cookies.get("user_id")
     if not user_id:
         return RedirectResponse(url="/estudos/login", status_code=303)
+    with Session(engine) as session:
+        concurso_ativo = get_active_study_contest(session, int(user_id))
+    cargo = cargo.strip() or (concurso_ativo.cargo or "").strip()
     perfil = RAIO_X_BANCAS.get(banca) or RAIO_X_BANCAS["Outra banca"]
     if not edital.filename or not edital.filename.lower().endswith(".pdf"):
         return RedirectResponse(url="/estudos/raio-x?erro=pdf", status_code=303)
@@ -1958,7 +2030,11 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
         reader = PdfReader(BytesIO(conteudo))
         texto = "\n".join((pagina.extract_text() or "") for pagina in reader.pages)
     except Exception:
-        texto = ""
+        logger.exception("Não foi possível extrair texto do edital %s", edital.filename)
+        return RedirectResponse(url="/estudos/raio-x?erro=extracao", status_code=303)
+    if not texto.strip():
+        logger.warning("O edital %s não contém texto extraível", edital.filename)
+        return RedirectResponse(url="/estudos/raio-x?erro=sem_texto", status_code=303)
     cargo_texto, cargo_encontrado, linha_cargo = _extrair_contexto_cargo(texto, cargo)
     materias = _extrair_materias_edital(cargo_texto)
     # Editais do IBADE e de outras bancas costumam colocar as disciplinas
@@ -1996,6 +2072,9 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
     for materia in ("Língua Portuguesa", "Raciocínio Lógico"):
         if materia in materias_gerais_texto and materia not in materias["gerais"]:
             materias["gerais"].append(materia)
+    materias_analista_sistemas = _materias_analista_sistemas_rondonia(cargo, texto)
+    if materias_analista_sistemas:
+        materias = materias_analista_sistemas
     if _eh_edital_ipam_contabilidade(cargo, texto):
         materias = _materias_analista_contabilidade()
     if _eh_edital_ipam_tecnico_informatica(cargo, texto):

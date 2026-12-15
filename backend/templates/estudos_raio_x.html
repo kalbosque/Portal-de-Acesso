@@ -17,6 +17,9 @@
     <div class="grid gap-6 lg:grid-cols-[380px_1fr]">
         <section class="rounded-3xl border border-white/10 bg-slate-900/70 p-6">
             <h2 class="text-lg font-black text-white">Nova leitura</h2>
+            {% if erro_pdf in ['extracao', 'sem_texto'] %}
+            <p role="alert" class="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">Não foi possível ler o texto deste PDF. Envie um PDF com texto selecionável ou tente outra cópia do edital.</p>
+            {% endif %}
             <form method="post" action="/estudos/raio-x" enctype="multipart/form-data" class="mt-5 space-y-4">
                 <div>
                     <label class="mb-1 block text-xs font-bold text-slate-300">Banca</label>
@@ -25,8 +28,9 @@
                     </select>
                 </div>
                 <div>
-                    <label class="mb-1 block text-xs font-bold text-slate-300">Cargo (opcional)</label>
-                    <input name="cargo" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-3 text-sm text-white" placeholder="Ex.: Técnico administrativo">
+                    <label class="mb-1 block text-xs font-bold text-slate-300">Cargo do concurso ativo</label>
+                    <input name="cargo" value="{{ cargo_configurado or '' }}" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-3 text-sm text-white" placeholder="Ex.: Técnico administrativo">
+                    <p class="mt-2 text-[11px] text-slate-500">Preenchido com o cargo configurado em Estudos. Você pode ajustar antes de enviar o edital.</p>
                 </div>
                 <div>
                     <label class="mb-1 block text-xs font-bold text-slate-300">Edital em PDF</label>
@@ -75,11 +79,38 @@
                     <h3 class="text-lg font-black text-white">Matérias encontradas no edital</h3>
                     <p class="mt-1 text-xs text-slate-500">{{ dados.analise.escopo }}. Confira sempre o PDF original.</p>
                     {% if dados.analise.linha_cargo %}<p class="mt-2 rounded-lg border border-sky-500/10 bg-sky-500/5 px-3 py-2 text-[11px] text-sky-200"><strong>Linha usada:</strong> {{ dados.analise.linha_cargo }}</p>{% endif %}
+                    {% set topicos_edital = dados.materias.get('topicos', {}) %}
                     <div class="mt-4">
+                        {% if topicos_edital %}
+                        <p class="mb-3 text-xs leading-5 text-slate-400">Resumo dos tópicos do Anexo I, páginas 42 a 46. Abra cada matéria para ver os assuntos identificados.</p>
+                        <div class="mb-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Conhecimentos gerais</div>
+                        <div class="space-y-2">
+                            {% for materia in dados.materias.gerais %}
+                            <details class="rounded-xl border border-emerald-500/15 bg-emerald-500/5 p-3">
+                                <summary class="cursor-pointer text-sm font-bold text-emerald-200">{{ materia }} <span class="ml-1 text-[10px] font-medium text-slate-400">{{ topicos_edital.get(materia, [])|length }} tópicos</span></summary>
+                                <ol class="mt-3 list-decimal space-y-2 border-t border-white/10 pt-3 pl-5 text-xs leading-5 text-slate-300">
+                                    {% for topico in topicos_edital.get(materia, []) %}<li>{{ topico }}</li>{% endfor %}
+                                </ol>
+                            </details>
+                            {% else %}<p class="text-xs text-slate-500">Nenhuma matéria geral identificada neste trecho.</p>{% endfor %}
+                        </div>
+                        <div class="mb-2 mt-4 text-[10px] font-black uppercase tracking-widest text-slate-500">Conhecimentos específicos</div>
+                        <div class="space-y-2">
+                            {% for materia in dados.materias.especificas %}
+                            <details class="rounded-xl border border-sky-500/15 bg-sky-500/5 p-3">
+                                <summary class="cursor-pointer text-sm font-bold text-sky-200">{{ materia }} <span class="ml-1 text-[10px] font-medium text-slate-400">{{ topicos_edital.get(materia, [])|length }} tópicos</span></summary>
+                                <ol class="mt-3 list-decimal space-y-2 border-t border-white/10 pt-3 pl-5 text-xs leading-5 text-slate-300">
+                                    {% for topico in topicos_edital.get(materia, []) %}<li>{{ topico }}</li>{% endfor %}
+                                </ol>
+                            </details>
+                            {% else %}<p class="text-xs text-slate-500">Nenhuma matéria específica identificada neste trecho.</p>{% endfor %}
+                        </div>
+                        {% else %}
                         <div class="mb-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Conhecimentos gerais</div>
                         <div class="flex flex-wrap gap-2">{% for materia in dados.materias.gerais %}<span class="rounded-full bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">{{ materia }}</span>{% else %}<span class="text-xs text-slate-500">Nenhuma matéria geral identificada neste trecho.</span>{% endfor %}</div>
                         <div class="mb-2 mt-4 text-[10px] font-black uppercase tracking-widest text-slate-500">Conhecimentos específicos</div>
                         <div class="flex flex-wrap gap-2">{% for materia in dados.materias.especificas %}<span class="rounded-full bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200">{{ materia }}</span>{% else %}<span class="text-xs text-slate-500">Nenhuma matéria específica identificada neste trecho.</span>{% endfor %}</div>
+                        {% endif %}
                     </div>
                 </div>
                 <div class="rounded-3xl border border-amber-500/20 bg-slate-900/70 p-6 md:col-span-2">
