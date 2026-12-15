@@ -1866,6 +1866,20 @@ def _pagina_da_materia(paginas: list[str], materia: str) -> int | None:
     return None
 
 
+def _dividir_topico_verticalizado(texto_topico: str) -> list[str]:
+    partes = []
+    restante = texto_topico.strip()
+    while len(restante) > 2000:
+        corte = restante.rfind(" ", 0, 1900)
+        if corte <= 0:
+            corte = 1900
+        partes.append(restante[:corte].strip())
+        restante = restante[corte:].strip()
+    if restante:
+        partes.append(restante)
+    return partes
+
+
 def _extrair_materias_genericas_verticalizadas(
     texto: str,
     paginas: list[str] | None = None,
@@ -1950,30 +1964,17 @@ def _extrair_materias_genericas_verticalizadas(
             return None
         return titulo
 
-    def quebrar_topico(texto_topico: str) -> list[str]:
-        partes = []
-        restante = texto_topico.strip()
-        while len(restante) > 2000:
-            corte = restante.rfind(" ", 0, 1900)
-            if corte <= 0:
-                corte = 1900
-            partes.append(restante[:corte].strip())
-            restante = restante[corte:].strip()
-        if restante:
-            partes.append(restante)
-        return partes
-
     def extrair_topicos(bloco: list[str]) -> list[str]:
         conteudo_bloco = re.sub(r"\s+", " ", " ".join(bloco)).strip()
         marcadores = list(marcadores_topico.finditer(conteudo_bloco))
         if marcadores:
             topicos = []
             prefixo = conteudo_bloco[:marcadores[0].start()].strip(" \t.;:-")
-            topicos.extend(quebrar_topico(prefixo))
+            topicos.extend(_dividir_topico_verticalizado(prefixo))
             for indice, marcador in enumerate(marcadores):
                 fim = marcadores[indice + 1].start() if indice + 1 < len(marcadores) else len(conteudo_bloco)
                 item = conteudo_bloco[marcador.end():fim].strip(" \t.;:-")
-                topicos.extend(quebrar_topico(item))
+                topicos.extend(_dividir_topico_verticalizado(item))
             return topicos
 
         topicos = []
@@ -1982,14 +1983,14 @@ def _extrair_materias_genericas_verticalizadas(
             item_bullet = re.match(r"^\s*[-–—•▪●○*]\s*(.+)$", linha)
             if item_bullet:
                 if atual:
-                    topicos.extend(quebrar_topico(atual))
+                    topicos.extend(_dividir_topico_verticalizado(atual))
                 atual = item_bullet.group(1).strip()
             elif atual and linha:
                 atual = f"{atual} {linha}"
         if atual:
-            topicos.extend(quebrar_topico(atual))
+            topicos.extend(_dividir_topico_verticalizado(atual))
         elif conteudo_bloco:
-            topicos.extend(quebrar_topico(conteudo_bloco))
+            topicos.extend(_dividir_topico_verticalizado(conteudo_bloco))
         return topicos
 
     cabecalhos = [
@@ -2070,9 +2071,10 @@ def _conteudo_para_verticalizar(
             "materia": materia,
             "pagina": pagina,
             "topicos": [
-                {"texto": str(topico).strip(), "status": "nao_iniciado"}
+                {"texto": parte, "status": "nao_iniciado"}
                 for topico in topicos
                 if str(topico).strip()
+                for parte in _dividir_topico_verticalizado(str(topico).strip())
             ],
         })
 

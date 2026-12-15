@@ -172,6 +172,32 @@ class EstudosRaioXFeatureTests(unittest.TestCase):
             ],
         )
 
+    def test_splits_automatically_extracted_topics_over_the_editor_limit(self):
+        long_topic = "Conteúdo programático " + "informação complementar " * 120
+        edital_text = f"""
+        CONHECIMENTOS GERAIS
+        LÍNGUA PORTUGUESA
+        1. {long_topic}
+        CONHECIMENTOS ESPECÍFICOS
+        CARGO: ANALISTA DE REDES
+        REDES DE COMPUTADORES
+        1. Roteamento IP.
+        """
+
+        conteudo = _conteudo_para_verticalizar(edital_text, "Analista de Redes")
+        normalizado = _normalizar_conteudo_verticalizado(conteudo)
+        portugues = next(
+            materia for materia in normalizado
+            if materia["materia"] == "Língua Portuguesa"
+        )
+
+        self.assertGreaterEqual(len(portugues["topicos"]), 2)
+        self.assertTrue(all(
+            len(topico["texto"]) <= 2000
+            for materia in normalizado
+            for topico in materia["topicos"]
+        ))
+
 
 class EstudosEditalVerticalizadoScheduleTests(unittest.TestCase):
     def setUp(self):
