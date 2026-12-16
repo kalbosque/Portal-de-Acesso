@@ -1335,13 +1335,13 @@ def _save_incoming_media(message_obj: dict, message_key: dict, instance: str, me
     if not raw_media and message_key.get("id"):
         base_url, wa_token, resolved = get_evolution_api_endpoints(instance)
         if base_url:
-            try:
-                payload = {
-                    "message": {
-                        "key": message_key,
-                        "message": message_obj
-                    }
+            payload = {
+                "message": {
+                    "key": message_key,
+                    "message": message_obj
                 }
+            }
+            try:
                 # No Evolution API v2, getBase64FromMediaMessage é o endpoint padrão e mais confiável
                 response = requests.post(
                     f"{base_url}/chat/getBase64FromMediaMessage/{resolved}",
@@ -1357,9 +1357,12 @@ def _save_incoming_media(message_obj: dict, message_key: dict, instance: str, me
                         raw_media = _find_base64(res_json, media_kind)
                 else:
                     print(f"[Webhook] getBase64FromMediaMessage falhou ({media_kind}, inst={resolved}): HTTP {response.status_code}")
+            except (requests.RequestException, ValueError) as exc:
+                print(f"[Webhook] getBase64FromMediaMessage falhou ({media_kind}, inst={resolved}): {exc}")
 
-                # Fallback para downloadMediaMessage caso getBase64 não resolva
-                if not raw_media:
+            # Fallback independente: um timeout no endpoint principal não deve impedir o download alternativo.
+            if not raw_media:
+                try:
                     response_down = requests.post(
                         f"{base_url}/chat/downloadMediaMessage/{resolved}",
                         headers={"apikey": wa_token, "Content-Type": "application/json"},
@@ -1370,14 +1373,14 @@ def _save_incoming_media(message_obj: dict, message_key: dict, instance: str, me
                         try:
                             json_payload = response_down.json()
                             raw_media = _find_base64(json_payload, media_kind)
-                        except Exception:
+                        except (requests.RequestException, ValueError):
                             content_type = response_down.headers.get("content-type", "image/jpeg")
                             if response_down.content:
                                 raw_media = f"data:{content_type};base64,{base64.b64encode(response_down.content).decode('utf-8')}"
                     else:
                         print(f"[Webhook] downloadMediaMessage falhou ({media_kind}, inst={resolved}): HTTP {response_down.status_code}")
-            except Exception as exc:
-                print(f"[Webhook] Falha ao obter mídia {media_kind}: {exc}")
+                except requests.RequestException as exc:
+                    print(f"[Webhook] downloadMediaMessage falhou ({media_kind}, inst={resolved}): {exc}")
 
     if not raw_media and media_kind == "document":
         original_filename = os.path.basename(str(media_node.get("fileName") or media_node.get("filename") or "Documento").strip())
