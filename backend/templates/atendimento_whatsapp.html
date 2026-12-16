@@ -1346,7 +1346,8 @@
                 target.pathname.startsWith('/uploads/') ||
                 (link.hasAttribute('download') && (target.pathname.startsWith('/static/updates/') || target.pathname.startsWith('/static/downloads/')))
             ));
-            if (!allowed) {
+            const externalWebLink = ['http:', 'https:'].includes(target.protocol) && target.origin !== window.location.origin;
+            if (!allowed && !externalWebLink) {
                 event.preventDefault();
                 event.stopPropagation();
                 if (typeof mostrarToast === 'function') mostrarToast('Esta área não está disponível no aplicativo de atendimento.');
