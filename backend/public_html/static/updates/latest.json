@@ -1,0 +1,11 @@
+{
+    "version":  "0.1.18",
+    "notes":  "Miniaturas compactas para imagens recebidas em grupos.",
+    "pub_date":  "2026-12-03T14:00:39.8388613Z",
+    "platforms":  {
+                      "windows-x86_64":  {
+                                             "url":  "https://portaldoacessos.taildbf5af.ts.net:8443/static/updates/Central-de-Atendimento-Operador_0.1.18_x64-setup.exe",
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSTk94ckdlbVFycTBNWSt4MmpqL3plYmY0cXo5VXc0ZDNtSGdPaGlVU25oUWpXbXhUYW9YVkZObTl5RVN2MVBqbXRLYVpLZThPU0p0aWJZeGhoUUhEYkh0cDh4RytnRFFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzA2MzkxCWZpbGU6Q2VudHJhbCBkZSBBdGVuZGltZW50byBPcGVyYWRvcl8wLjEuMThfeDY0LXNldHVwLmV4ZQpHejRvRDVaYlhheW4wN25vVlpuOEdCci9LSzFla2hCaVU1WkxvUDc3S1JXbmZrQ05VZUNNR0xwbEh6TThnY2laWlltSnlQeEVCN3dpY1BkSzM2MGxDUT09Cg=="
+                                         }
+                  }
+}

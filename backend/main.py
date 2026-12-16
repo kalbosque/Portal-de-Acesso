@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import os
 import json
 import logging
@@ -269,6 +270,7 @@ def ensure_schema_compatibility():
         "ALTER TABLE estudos_planos ADD COLUMN IF NOT EXISTS horario_fim VARCHAR(10)",
         "ALTER TABLE estudos_sessoes ADD COLUMN IF NOT EXISTS tipo_registro VARCHAR(20) DEFAULT 'estudo'",
         "ALTER TABLE estudos_sessoes ADD COLUMN IF NOT EXISTS nome_simulado VARCHAR(255)",
+        "ALTER TABLE estudos_sessoes ADD COLUMN IF NOT EXISTS topico_id VARCHAR(32)",
         "CREATE TABLE IF NOT EXISTS estudos_concursos (id SERIAL PRIMARY KEY, usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, nome VARCHAR(180) NOT NULL, cargo VARCHAR(180), banca VARCHAR(120), data_prova DATE, ativo BOOLEAN NOT NULL DEFAULT FALSE, criado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "ALTER TABLE estudos_concursos ADD COLUMN IF NOT EXISTS ciclo_materias TEXT",
         "ALTER TABLE estudos_concursos ADD COLUMN IF NOT EXISTS ciclo_index INTEGER DEFAULT 0",
@@ -2274,6 +2276,8 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
     if not isinstance(conteudo, list) or len(conteudo) > 100:
         raise ValueError("A lista de matérias do edital é inválida.")
     status_existente = {}
+    ids_existentes = {}
+    status_por_id = {}
     for materia_antiga in existente or []:
         if not isinstance(materia_antiga, dict):
             continue
@@ -2281,13 +2285,20 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
         for topico_antigo in materia_antiga.get("topicos", []):
             if isinstance(topico_antigo, dict):
                 chave_topico = _normalizar_raio_x(str(topico_antigo.get("texto") or ""))
+                id_antigo = str(topico_antigo.get("id") or "").strip().lower()
+                if not re.fullmatch(r"[0-9a-f]{32}", id_antigo):
+                    id_antigo = _id_topico_verticalizado(nome_antigo, chave_topico)
+                if chave_topico:
+                    ids_existentes[(nome_antigo, chave_topico)] = id_antigo
                 status = topico_antigo.get("status")
                 if chave_topico and status in _ESTUDO_EDITAL_STATUS:
                     status_existente[(nome_antigo, chave_topico)] = status
+                    status_por_id[id_antigo] = status
 
     resultado = []
     total_topicos = 0
     total_caracteres = 0
+    ids_usados = set()
     for materia in conteudo:
         if not isinstance(materia, dict):
             raise ValueError("A lista contém uma matéria inválida.")
@@ -2314,11 +2325,23 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
                 continue
             vistos.add(chave)
             status_enviado = topico.get("status") if isinstance(topico, dict) else None
-            status = status_existente.get(
+            id_enviado = str(topico.get("id") or "").strip().lower() if isinstance(topico, dict) else ""
+            id_topico = (
+                id_enviado
+                if re.fullmatch(r"[0-9a-f]{32}", id_enviado)
+                else ids_existentes.get(
+                    (_normalizar_raio_x(nome), chave),
+                    _id_topico_verticalizado(nome, texto_topico),
+                )
+            )
+            if id_topico in ids_usados:
+                id_topico = _id_topico_verticalizado(nome, texto_topico)
+            ids_usados.add(id_topico)
+            status = status_por_id.get(id_topico) or status_existente.get(
                 (_normalizar_raio_x(nome), chave),
                 status_enviado if status_enviado in _ESTUDO_EDITAL_STATUS else "nao_iniciado",
             )
-            topicos_normalizados.append({"texto": texto_topico, "status": status})
+            topicos_normalizados.append({"id": id_topico, "texto": texto_topico, "status": status})
             total_topicos += 1
             if total_topicos > 2000:
                 raise ValueError("O edital tem tópicos demais para salvar de uma só vez.")
@@ -2327,6 +2350,62 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
             "pagina": str(pagina).strip()[:40] if pagina is not None else None,
             "topicos": topicos_normalizados,
         })
+    return resultado
+
+
+def _id_topico_verticalizado(materia: str, texto: str) -> str:
+    chave = f"{_normalizar_raio_x(materia)}\0{_normalizar_raio_x(texto)}"
+    return hashlib.sha256(chave.encode("utf-8")).hexdigest()[:32]
+
+
+def _calcular_percentuais_verticalizados(
+    conteudo: list[dict],
+    registros: list[EstudoSessao],
+) -> list[dict]:
+    por_materia = {}
+    por_topico = {}
+    for registro in registros:
+        questoes = max(0, registro.quantidade_questoes or 0)
+        if not questoes:
+            continue
+        acertos = min(questoes, max(0, registro.total_acertos or 0))
+        materia_key = _normalizar_raio_x(registro.assunto or "")
+        if not materia_key:
+            continue
+        materia_totais = por_materia.setdefault(materia_key, {"questoes": 0, "acertos": 0})
+        materia_totais["questoes"] += questoes
+        materia_totais["acertos"] += acertos
+
+        topico_id = str(getattr(registro, "topico_id", None) or "").strip()
+        if topico_id:
+            topico_totais = por_topico.setdefault(
+                (materia_key, topico_id),
+                {"questoes": 0, "acertos": 0},
+            )
+            topico_totais["questoes"] += questoes
+            topico_totais["acertos"] += acertos
+
+    resultado = []
+    for materia in conteudo:
+        materia_key = _normalizar_raio_x(materia.get("materia") or "")
+        materia_totais = por_materia.get(materia_key)
+        materia_resultado = dict(materia)
+        materia_resultado["percentual_acertos"] = (
+            min(100, round(materia_totais["acertos"] / materia_totais["questoes"] * 100, 1))
+            if materia_totais and materia_totais["questoes"]
+            else None
+        )
+        materia_resultado["topicos"] = []
+        for topico in materia.get("topicos", []):
+            topico_resultado = dict(topico)
+            topico_totais = por_topico.get((materia_key, str(topico.get("id") or "")))
+            topico_resultado["percentual_acertos"] = (
+                min(100, round(topico_totais["acertos"] / topico_totais["questoes"] * 100, 1))
+                if topico_totais and topico_totais["questoes"]
+                else None
+            )
+            materia_resultado["topicos"].append(topico_resultado)
+        resultado.append(materia_resultado)
     return resultado
 
 
@@ -2734,6 +2813,7 @@ def _renderizar_edital_verticalizado(
     modo_editor: bool = False,
     origem_preview: str = "",
     erro: str | None = None,
+    registros_questoes: list[EstudoSessao] | None = None,
 ):
     filtro_status = request.query_params.get("status", "todos")
     if filtro_status not in ("todos",) + _ESTUDO_EDITAL_STATUS:
@@ -2748,6 +2828,10 @@ def _renderizar_edital_verticalizado(
             contagem[status] += 1
             total_topicos += 1
     concluidos = contagem["concluido"]
+    conteudo_com_percentuais = _calcular_percentuais_verticalizados(
+        conteudo,
+        registros_questoes or [],
+    )
     return templates.TemplateResponse(
         request=request,
         name="estudos_edital_verticalizado.html",
@@ -2756,7 +2840,7 @@ def _renderizar_edital_verticalizado(
             "estudos_logo_url": _get_study_logo_url(),
             "concurso_ativo": concurso,
             "registro_edital": registro,
-            "conteudo_edital": conteudo,
+            "conteudo_edital": conteudo_com_percentuais,
             "analise_disponivel": analise_disponivel,
             "modo_editor": modo_editor,
             "origem_preview": origem_preview,
@@ -2792,6 +2876,12 @@ async def view_edital_verticalizado(request: Request):
                 EstudoEditalVerticalizado.concurso_id == concurso.id,
             )
         ).first()
+        registros_questoes = session.exec(
+            select(EstudoSessao).where(
+                EstudoSessao.usuario_id == usuario_id,
+                EstudoSessao.concurso_id == concurso.id,
+            )
+        ).all()
         analise = session.exec(
             select(EstudoRaioXBanca)
             .where(EstudoRaioXBanca.usuario_id == usuario_id)
@@ -2817,6 +2907,7 @@ async def view_edital_verticalizado(request: Request):
         analise_disponivel=analise,
         modo_editor=modo_editor,
         erro=erro,
+        registros_questoes=registros_questoes,
     )
 
 
@@ -3450,6 +3541,25 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
         registros = session.exec(
             select(EstudoSessao).where(EstudoSessao.usuario_id == usuario_id, EstudoSessao.concurso_id == concurso_ativo.id).order_by(desc(EstudoSessao.data_estudo), desc(EstudoSessao.criado_em))
         ).all()
+        registro_edital_ativo = session.exec(
+            select(EstudoEditalVerticalizado).where(
+                EstudoEditalVerticalizado.usuario_id == usuario_id,
+                EstudoEditalVerticalizado.concurso_id == concurso_ativo.id,
+            )
+        ).first()
+        conteudo_edital_registro = []
+        erro_conteudo_edital_registro = False
+        if registro_edital_ativo:
+            try:
+                conteudo_edital_registro = _normalizar_conteudo_verticalizado(
+                    json.loads(registro_edital_ativo.conteudo_json or "[]")
+                )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                logger.exception(
+                    "Conteúdo verticalizado inválido ao carregar os tópicos para registro (%s)",
+                    registro_edital_ativo.id,
+                )
+                erro_conteudo_edital_registro = True
 
         planos = session.exec(
             select(EstudoPlano).where(
@@ -3716,6 +3826,26 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
         chave = re.sub(r"[^a-z0-9]+", " ", chave).strip()
         return re.sub(r"\bconh\.?\b|\bconhec\.?\b", "conhecimentos", chave)
 
+    materias_registro_por_chave = {
+        normalizar_chave_materia(materia): materia
+        for materia in materias_grade
+    }
+    topicos_edital_por_chave = {
+        normalizar_chave_materia(materia["materia"]): materia
+        for materia in conteudo_edital_registro
+    }
+    for chave, materia_edital in topicos_edital_por_chave.items():
+        materias_registro_por_chave.setdefault(chave, materia_edital["materia"])
+    materias_registro = sorted(materias_registro_por_chave.values(), key=str.casefold)
+    topicos_por_materia = {}
+    for materia_registro in materias_registro:
+        materia_edital = topicos_edital_por_chave.get(normalizar_chave_materia(materia_registro))
+        if materia_edital:
+            topicos_por_materia[materia_registro] = [
+                {"id": topico["id"], "texto": topico["texto"]}
+                for topico in materia_edital["topicos"]
+            ]
+
     # O ciclo deve considerar todas as matérias cadastradas no quadro ativo,
     # inclusive as que ainda não receberam horário em uma célula específica.
     chaves_materias_quadro = sorted({normalizar_chave_materia(plano.materia) for plano in planos if plano.materia and plano.materia.strip()})
@@ -3777,6 +3907,9 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
             "progresso_semanal": progresso_semanal,
             "assuntos_ordenados": assuntos_ordenados,
             "assunto_filtro": filtro,
+            "materias_registro": materias_registro,
+            "topicos_por_materia": topicos_por_materia,
+            "erro_conteudo_edital_registro": erro_conteudo_edital_registro,
             "data_inicio_filtro": data_inicio or "",
             "data_fim_filtro": data_fim or "",
             "planos": plano_comparativo,
@@ -4331,6 +4464,7 @@ async def save_estudos(
     horario_inicio: str = Form(""),
     horario_fim: str = Form(""),
     assunto: str = Form(""),
+    topico_id: str = Form(""),
     tipo_registro: str = Form("estudo"),
     nome_simulado: str = Form(""),
     quantidade_questoes: int = Form(0),
@@ -4365,6 +4499,38 @@ async def save_estudos(
             if sessao.tipo_registro == "simulado" and assunto_limpo.casefold() in {"", "geral", "estudo"}:
                 assunto_limpo = "Simulados"
             sessao.assunto = assunto_limpo or ("Simulados" if sessao.tipo_registro == "simulado" else "Estudo")
+            topico_id_limpo = (topico_id or "").strip().lower()
+            if sessao.tipo_registro == "simulado":
+                topico_id_limpo = ""
+            else:
+                if not topico_id_limpo or not re.fullmatch(r"[0-9a-f]{32}", topico_id_limpo):
+                    return RedirectResponse(url="/estudos?success=erro_topico#registro", status_code=303)
+                edital_verticalizado = session.exec(
+                    select(EstudoEditalVerticalizado).where(
+                        EstudoEditalVerticalizado.usuario_id == int(user_id),
+                        EstudoEditalVerticalizado.concurso_id == concurso_ativo.id,
+                    )
+                ).first()
+                if not edital_verticalizado:
+                    return RedirectResponse(url="/estudos?success=erro_topico#registro", status_code=303)
+                try:
+                    conteudo_verticalizado = _normalizar_conteudo_verticalizado(
+                        json.loads(edital_verticalizado.conteudo_json or "[]")
+                    )
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    logger.exception(
+                        "Não foi possível validar o tópico do registro de estudos para o concurso %s",
+                        concurso_ativo.id,
+                    )
+                    return RedirectResponse(url="/estudos?success=erro_topico#registro", status_code=303)
+                topico_valido = any(
+                    _normalizar_raio_x(materia["materia"]) == _normalizar_raio_x(assunto_limpo)
+                    and any(topico["id"] == topico_id_limpo for topico in materia["topicos"])
+                    for materia in conteudo_verticalizado
+                )
+                if not topico_valido:
+                    return RedirectResponse(url="/estudos?success=erro_topico#registro", status_code=303)
+            sessao.topico_id = topico_id_limpo or None
             sessao.nome_simulado = (nome_simulado_limpo or None) if sessao.tipo_registro == "simulado" else None
             questoes = max(0, quantidade_questoes)
             acertos = min(max(0, total_acertos), questoes)

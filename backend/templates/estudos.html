@@ -11,27 +11,25 @@
     .study-tabs-row + div[aria-label] > div { border-color: transparent !important; background-color: transparent !important; box-shadow: none !important; }
     .study-tabs-row + div[aria-label] > div:nth-child(-n+3) > div:first-child,
     .study-tabs-row + div[aria-label] > div:nth-child(n+4) > div:first-child > div:first-child { font-size: 9px !important; font-weight: 800 !important; letter-spacing: .1em !important; }
-    .study-tabs-row + div[aria-label] > div:nth-child(-n+3) > div:nth-child(2),
-    .study-tabs-row + div[aria-label] > div:nth-child(n+4) > div:first-child > div:nth-child(2) > div { font-size: 14px !important; }
+    .study-tabs-row + div[aria-label] > div:nth-child(n+4) > div:first-child > div:nth-child(2) > div { font-size: 10px !important; }
     #registro-layout, #historico-filtro, #desempenho, #desempenho-graficos {
         content-visibility: auto;
         contain-intrinsic-size: 900px;
     }
 
-    /* Resumo superior: cada percentual precisa de seu próprio cartão. */
-    .study-tabs-row + div[aria-label] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: .25rem !important; }
-    @media (min-width: 640px) {
-        .study-tabs-row + div[aria-label] { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
-    }
-    @media (min-width: 768px) {
-        .study-tabs-row + div[aria-label] { width: 430px !important; }
-    }
-
-    /* Botões padronizados; a aba ativa recebe o azul pelo JavaScript. */
-    .study-tabs-row { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; }
+    /* Navegação sempre fica em uma faixa distinta do resumo de questões. */
+    .study-tabs-row { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
     .study-tabs-row > * { width: 100%; min-width: 0; text-align: center; }
     .study-tabs-row .study-tab,
     .study-tabs-row .study-nav-link { display: flex; min-height: 40px; align-items: center; justify-content: center; padding-left: .35rem !important; padding-right: .35rem !important; font-size: 11px !important; font-weight: 800 !important; line-height: 1.15 !important; letter-spacing: .04em !important; white-space: normal; }
+    .study-tabs-row + div[aria-label] { display: flex !important; flex-wrap: wrap; justify-content: center; gap: .5rem !important; width: 100% !important; max-width: 420px; margin-inline: auto !important; }
+    .study-tabs-row + div[aria-label] > div { flex: 0 0 72px; }
+    @media (min-width: 640px) {
+        .study-tabs-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (min-width: 1024px) {
+        .study-tabs-row { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
 
     /* Evita mostrar o quadro de horários antes de a aba solicitada ser definida. */
     html:not(.estudos-js-ready) #quadro,
@@ -286,7 +284,7 @@
     <!-- Safelist de cores para o Tailwind não remover as classes geradas dinamicamente via JS -->
     <div class="hidden bg-sky-500 text-white shadow-lg shadow-sky-500/25"></div>
 
-    <nav class="mb-6 flex flex-col gap-2 rounded-2xl border border-white/10 bg-slate-900/60 p-2 md:flex-row md:items-center md:justify-between" aria-label="Navegação dos estudos">
+    <nav class="mb-6 flex flex-col gap-3 rounded-2xl border border-white/10 bg-slate-900/60 p-2" aria-label="Navegação dos estudos">
         <div class="study-tabs-row flex flex-wrap gap-1.5">
             <button type="button" data-tab="quadro" aria-selected="true" class="study-tab rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-[0.14em] transition-all bg-sky-500 text-white shadow-lg shadow-sky-500/25">Quadro de horários</button>
             <button type="button" data-tab="registro" aria-selected="false" class="study-tab rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-[0.14em] transition-all text-slate-400 hover:bg-white/5 hover:text-slate-200">Registrar estudo</button>
@@ -295,32 +293,32 @@
             <a href="/estudos/raio-x" class="study-nav-link rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-[0.14em] text-slate-400 transition-all hover:bg-white/5 hover:text-slate-200">Raio-X da banca</a>
             <a href="/estudos/edital-verticalizado" class="study-nav-link rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-[0.14em] text-slate-400 transition-all hover:bg-white/5 hover:text-slate-200">Edital verticalizado</a>
         </div>
-        <div class="grid w-full grid-cols-4 gap-2 md:w-[420px] md:shrink-0" aria-label="Resumo geral de questões">
+        <div class="flex w-full flex-wrap justify-center gap-2 border-t border-white/10 pt-3" aria-label="Resumo geral de questões">
             <div class="min-w-0 rounded-lg border border-slate-700 bg-slate-800/50 px-2.5 py-1.5">
                 <div class="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Questões</div>
-                <div class="mx-auto mt-1 flex h-14 w-14 items-center justify-center rounded-full border-4 border-slate-600 bg-slate-900 text-[16px] font-black tabular-nums text-white">{{ total_questoes }}</div>
+                <div class="mx-auto mt-1 flex h-11 w-11 items-center justify-center rounded-full border-4 border-slate-600 bg-slate-900 {% if total_questoes >= 10000 %}text-[10px]{% elif total_questoes >= 1000 %}text-xs{% else %}text-sm{% endif %} font-black tabular-nums text-white">{{ total_questoes }}</div>
             </div>
             <div class="min-w-0 rounded-lg border border-slate-700 bg-slate-800/50 px-2.5 py-1.5">
                 <div class="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Acertos</div>
-                <div class="mx-auto mt-1 flex h-14 w-14 items-center justify-center rounded-full border-4 border-emerald-500/70 bg-slate-900 text-[16px] font-black tabular-nums text-emerald-400">{{ total_acertos }}</div>
+                <div class="mx-auto mt-1 flex h-11 w-11 items-center justify-center rounded-full border-4 border-emerald-500/70 bg-slate-900 {% if total_acertos >= 10000 %}text-[10px]{% elif total_acertos >= 1000 %}text-xs{% else %}text-sm{% endif %} font-black tabular-nums text-emerald-400">{{ total_acertos }}</div>
             </div>
             <div class="min-w-0 rounded-lg border border-slate-700 bg-slate-800/50 px-2.5 py-1.5">
                 <div class="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Erros</div>
-                <div class="mx-auto mt-1 flex h-14 w-14 items-center justify-center rounded-full border-4 border-rose-500/70 bg-slate-900 text-[16px] font-black tabular-nums text-rose-400">{{ total_erros }}</div>
+                <div class="mx-auto mt-1 flex h-11 w-11 items-center justify-center rounded-full border-4 border-rose-500/70 bg-slate-900 {% if total_erros >= 10000 %}text-[10px]{% elif total_erros >= 1000 %}text-xs{% else %}text-sm{% endif %} font-black tabular-nums text-rose-400">{{ total_erros }}</div>
             </div>
             <div class="min-w-0 rounded-lg border border-slate-700 bg-slate-800/50 px-2 py-1.5">
                 <div class="flex flex-col items-center justify-center gap-1">
                     <div class="text-[9px] font-bold uppercase tracking-[0.1em] text-sky-300">Geral</div>
-                    <div class="relative h-14 w-14 shrink-0 rounded-full p-1" style="background: conic-gradient(#38bdf8 {{ aproveitamento_estudos }}%, rgba(51, 65, 85, .7) 0);">
-                        <div class="flex h-full w-full items-center justify-center rounded-full bg-slate-900 text-[12px] font-black tabular-nums text-sky-300">{{ '{:0.1f}'.format(aproveitamento_estudos).replace('.0', '') }}%</div>
+                    <div class="relative h-11 w-11 shrink-0 rounded-full p-1" style="background: conic-gradient(#38bdf8 {{ aproveitamento_estudos }}%, rgba(51, 65, 85, .7) 0);">
+                        <div class="flex h-full w-full items-center justify-center rounded-full bg-slate-900 text-[10px] font-black tabular-nums text-sky-300">{{ '{:0.1f}'.format(aproveitamento_estudos).replace('.0', '') }}%</div>
                     </div>
                 </div>
             </div>
             <div class="min-w-0 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2 py-1.5">
                 <div class="flex flex-col items-center justify-center gap-1">
                     <div class="text-[9px] font-bold uppercase tracking-[0.1em] text-indigo-200">Simulado</div>
-                    <div class="relative h-14 w-14 shrink-0 rounded-full p-1" style="background: conic-gradient(#818cf8 {{ aproveitamento_simulados }}%, rgba(51, 65, 85, .7) 0);">
-                        <div class="flex h-full w-full items-center justify-center rounded-full bg-slate-900 text-[12px] font-black tabular-nums text-indigo-300">{{ '{:0.1f}'.format(aproveitamento_simulados).replace('.0', '') }}%</div>
+                    <div class="relative h-11 w-11 shrink-0 rounded-full p-1" style="background: conic-gradient(#818cf8 {{ aproveitamento_simulados }}%, rgba(51, 65, 85, .7) 0);">
+                        <div class="flex h-full w-full items-center justify-center rounded-full bg-slate-900 text-[10px] font-black tabular-nums text-indigo-300">{{ '{:0.1f}'.format(aproveitamento_simulados).replace('.0', '') }}%</div>
                     </div>
                 </div>
                 </div>
@@ -1242,12 +1240,19 @@
                     <select id="registroAssunto" name="assunto" class="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white outline-none focus:border-emerald-500">
                         <option value="">Escolha a matéria do quadro</option>
                         <option value="Simulados" {% if editar and editar.tipo_registro == 'simulado' and (not editar.assunto or editar.assunto|lower in ['geral', 'estudo', 'simulado', 'simulados']) %}selected{% endif %}>Simulados</option>
-                        {% for materia in materias_grade %}
+                        {% for materia in materias_registro | default(materias_grade) %}
                         {% if materia|lower not in ['simulado', 'simulados'] %}
                         <option value="{{ materia }}" {% if editar and editar.assunto == materia and not (editar.tipo_registro == 'simulado' and materia|lower in ['geral', 'estudo']) %}selected{% endif %}>{{ materia }}</option>
                         {% endif %}
                         {% endfor %}
                     </select>
+                </div>
+                <div id="registroTopicoWrap" data-topico-inicial="{{ editar.topico_id if editar and editar.topico_id else '' }}" class="hidden">
+                    <label class="mb-2 block text-xs font-black uppercase tracking-[0.2em] text-slate-400" for="registroTopico">Conteúdo / tópico</label>
+                    <select id="registroTopico" name="topico_id" class="w-full rounded-xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white outline-none focus:border-emerald-500">
+                        <option value="">Selecione um conteúdo/tópico</option>
+                    </select>
+                    <p id="registroTopicoAjuda" class="mt-1 text-[11px] text-slate-500">Selecione o conteúdo estudado.</p>
                 </div>
 
                 <div class="grid gap-4 sm:grid-cols-2">
@@ -1544,7 +1549,7 @@
         color: #f8fafc !important;
     }
 
-    /* Dropdown options - fundo branco com texto escuro para boa leitura */
+    /* Mantém os menus nativos de matéria e duração no tema escuro. */
     #timerMateria {
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -1552,14 +1557,14 @@
     }
     #timerMateria option,
     #timerDuration option {
-        background-color: #f8fafc;
-        color: #0f172a;
+        background-color: #0f172a;
+        color: #e2e8f0;
         padding: 8px 12px;
     }
     #timerMateria option:checked,
     #timerDuration option:checked {
-        background-color: #e2e8f0;
-        color: #0f172a;
+        background-color: #1e293b;
+        color: #f8fafc;
     }
 </style>
 <div id="timerAlert" class="fixed inset-0 z-[100] hidden items-center justify-center bg-transparent p-6" style="display: none;">
@@ -1798,6 +1803,43 @@
         const tipoRegistro = document.getElementById('tipoRegistro');
         const nomeSimuladoWrap = document.getElementById('nomeSimuladoWrap');
         const registroAssunto = document.getElementById('registroAssunto');
+        const registroTopicoWrap = document.getElementById('registroTopicoWrap');
+        const registroTopico = document.getElementById('registroTopico');
+        const registroTopicoAjuda = document.getElementById('registroTopicoAjuda');
+        const topicosPorMateria = {{ topicos_por_materia | default({}) | tojson }};
+        let topicoInicial = registroTopicoWrap?.dataset.topicoInicial || '';
+        let manterTopicoInicial = true;
+        const atualizarTopicosRegistro = () => {
+            if (!registroTopico || !registroTopicoWrap || !registroAssunto) return;
+            const materia = registroAssunto.value;
+            const topicos = topicosPorMateria[materia] || [];
+            const selecionado = manterTopicoInicial ? topicoInicial : registroTopico.value;
+            const placeholder = new Option(
+                topicos.length ? 'Selecione um conteúdo/tópico' : 'Nenhum tópico cadastrado para esta matéria',
+                '',
+                true,
+                true
+            );
+            placeholder.disabled = true;
+            registroTopico.replaceChildren(placeholder);
+            topicos.forEach((topico) => {
+                registroTopico.add(new Option(topico.texto, topico.id));
+            });
+            const materiaNormal = tipoRegistro?.value !== 'simulado' && Boolean(materia);
+            registroTopicoWrap.classList.toggle('hidden', !materiaNormal);
+            registroTopico.required = materiaNormal;
+            if (materiaNormal && topicos.some((topico) => topico.id === selecionado)) {
+                registroTopico.value = selecionado;
+            } else {
+                registroTopico.value = '';
+            }
+            if (registroTopicoAjuda) {
+                registroTopicoAjuda.textContent = topicos.length
+                    ? 'Selecione o conteúdo estudado para registrar as questões neste tópico.'
+                    : 'Cadastre os tópicos desta matéria no edital verticalizado antes de registrar.';
+            }
+            manterTopicoInicial = false;
+        };
         const atualizarObrigatoriedadeMateria = () => {
             if (!registroAssunto || !tipoRegistro) return;
             registroAssunto.required = tipoRegistro.value !== 'simulado';
@@ -1810,8 +1852,14 @@
         tipoRegistro?.addEventListener('change', () => {
             nomeSimuladoWrap?.classList.toggle('hidden', tipoRegistro.value !== 'simulado');
             atualizarObrigatoriedadeMateria();
+            atualizarTopicosRegistro();
+        });
+        registroAssunto?.addEventListener('change', () => {
+            manterTopicoInicial = false;
+            atualizarTopicosRegistro();
         });
         atualizarObrigatoriedadeMateria();
+        atualizarTopicosRegistro();
 
         const form = document.querySelector('form[action="/estudos"]');
         if (form) {
@@ -1820,7 +1868,7 @@
             const isEditing = editIdInput && editIdInput.value.trim() !== '';
 
             const draftFields = [
-                'data_estudo', 'horario_inicio', 'horario_fim', 'assunto',
+                'data_estudo', 'horario_inicio', 'horario_fim', 'assunto', 'topico_id',
                 'tipo_registro', 'nome_simulado', 'quantidade_questoes',
                 'total_acertos', 'total_erros', 'status', 'observacao'
             ];
@@ -1833,7 +1881,7 @@
                     const el = form.querySelector(`[name="${name}"]`);
                     if (el) {
                         draft[name] = el.value;
-                        if ((name === 'assunto' || name === 'observacao' || name === 'nome_simulado') && el.value.trim()) temConteudo = true;
+                        if ((name === 'assunto' || name === 'topico_id' || name === 'observacao' || name === 'nome_simulado') && el.value.trim()) temConteudo = true;
                         if ((name === 'quantidade_questoes' || name === 'total_acertos' || name === 'total_erros') && Number(el.value) > 0) temConteudo = true;
                     }
                 });
@@ -2772,6 +2820,8 @@
         window.mostrarNotificacaoEstudo('Quadro Salvo!', 'Quadro de horários salvo com sucesso.', 'sucesso', 4500);
         {% elif success == 'excluido' %}
         window.mostrarNotificacaoEstudo('Registro Excluído!', 'Registro excluído do histórico com sucesso.', 'aviso', 4500);
+        {% elif success == 'erro_topico' %}
+        window.mostrarNotificacaoEstudo('Conteúdo obrigatório!', 'Selecione um tópico válido para esta matéria antes de salvar o registro.', 'erro', 5500);
         {% elif success == 'erro' or success == 'erro_importar' %}
         window.mostrarNotificacaoEstudo('Erro!', 'Ocorreu um erro ao processar sua solicitação.', 'erro', 5500);
         {% endif %}

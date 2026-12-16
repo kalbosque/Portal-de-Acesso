@@ -11,12 +11,14 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 import main
 from main import (
+    _calcular_percentuais_verticalizados,
     _conteudo_para_verticalizar,
     _materias_analista_sistemas_rondonia,
     _normalizar_conteudo_verticalizado,
     EstudoConcurso,
     EstudoEditalVerticalizado,
     EstudoPlano,
+    EstudoSessao,
 )
 
 
@@ -115,6 +117,65 @@ class EstudosRaioXFeatureTests(unittest.TestCase):
             [topico["status"] for topico in atualizada[0]["topicos"]],
             ["concluido", "revisar", "nao_iniciado"],
         )
+
+    def test_verticalized_topic_identity_survives_topic_text_edits(self):
+        existente = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Língua Portuguesa",
+                "topicos": [{"texto": "Acentuação", "status": "concluido"}],
+            }
+        ])
+        id_topico = existente[0]["topicos"][0]["id"]
+
+        atualizada = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Lingua Portuguesa",
+                "topicos": [{"id": id_topico, "texto": "Acentuação gráfica"}],
+            }
+        ], existente)
+
+        self.assertEqual(atualizada[0]["topicos"][0]["id"], id_topico)
+        self.assertEqual(atualizada[0]["topicos"][0]["status"], "concluido")
+
+    def test_calculates_question_accuracy_by_subject_and_topic(self):
+        conteudo = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Língua Portuguesa",
+                "topicos": [
+                    {"texto": "Acentuação"},
+                    {"texto": "Pontuação"},
+                ],
+            }
+        ])
+        id_acentuacao, id_pontuacao = [
+            topico["id"] for topico in conteudo[0]["topicos"]
+        ]
+        registros = [
+            SimpleNamespace(
+                assunto="Língua Portuguesa",
+                quantidade_questoes=20,
+                total_acertos=15,
+                topico_id=None,
+            ),
+            SimpleNamespace(
+                assunto="Lingua Portuguesa",
+                quantidade_questoes=10,
+                total_acertos=8,
+                topico_id=id_acentuacao,
+            ),
+            SimpleNamespace(
+                assunto="Língua Portuguesa",
+                quantidade_questoes=0,
+                total_acertos=0,
+                topico_id=id_pontuacao,
+            ),
+        ]
+
+        resultado = _calcular_percentuais_verticalizados(conteudo, registros)
+
+        self.assertEqual(resultado[0]["percentual_acertos"], 76.7)
+        self.assertEqual(resultado[0]["topicos"][0]["percentual_acertos"], 80.0)
+        self.assertIsNone(resultado[0]["topicos"][1]["percentual_acertos"])
 
     def test_extracts_unlisted_subjects_from_common_edital_layouts(self):
         edital_text = """
@@ -293,6 +354,103 @@ class EstudosEditalVerticalizadoScheduleTests(unittest.TestCase):
             session.commit()
             return concurso.id
 
+    def test_saves_question_record_with_a_valid_topic(self):
+        conteudo = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Português",
+                "topicos": [{"texto": "Acentuação"}],
+            }
+        ])
+        id_topico = conteudo[0]["topicos"][0]["id"]
+        self._criar_concurso_e_edital(conteudo)
+
+        resposta = asyncio.run(main.save_estudos(
+            SimpleNamespace(cookies={"user_id": "1"}),
+            registro_id=None,
+            data_estudo=datetime.now().date().isoformat(),
+            horario_inicio="",
+            horario_fim="",
+            assunto="Português",
+            topico_id=id_topico,
+            tipo_registro="estudo",
+            nome_simulado="",
+            quantidade_questoes=10,
+            total_acertos=8,
+            total_erros=2,
+            observacao="",
+            status="concluido",
+        ))
+
+        with Session(self.engine) as session:
+            registro = session.exec(select(EstudoSessao)).one()
+        self.assertIn("success=ok", resposta.headers["location"])
+        self.assertEqual(registro.topico_id, id_topico)
+        self.assertEqual(registro.quantidade_questoes, 10)
+        self.assertEqual(registro.total_acertos, 8)
+
+    def test_rejects_a_topic_that_belongs_to_a_different_subject(self):
+        conteudo = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Português",
+                "topicos": [{"texto": "Acentuação"}],
+            }
+        ])
+        id_topico = conteudo[0]["topicos"][0]["id"]
+        self._criar_concurso_e_edital(conteudo)
+
+        resposta = asyncio.run(main.save_estudos(
+            SimpleNamespace(cookies={"user_id": "1"}),
+            registro_id=None,
+            data_estudo=datetime.now().date().isoformat(),
+            horario_inicio="",
+            horario_fim="",
+            assunto="História",
+            topico_id=id_topico,
+            tipo_registro="estudo",
+            nome_simulado="",
+            quantidade_questoes=10,
+            total_acertos=8,
+            total_erros=2,
+            observacao="",
+            status="concluido",
+        ))
+
+        with Session(self.engine) as session:
+            registros = session.exec(select(EstudoSessao)).all()
+        self.assertIn("success=erro_topico", resposta.headers["location"])
+        self.assertEqual(registros, [])
+
+    def test_requires_a_topic_for_normal_study_records(self):
+        conteudo = _normalizar_conteudo_verticalizado([
+            {
+                "materia": "Português",
+                "topicos": [{"texto": "Acentuação"}],
+            }
+        ])
+        self._criar_concurso_e_edital(conteudo)
+
+        resposta = asyncio.run(main.save_estudos(
+            SimpleNamespace(cookies={"user_id": "1"}),
+            registro_id=None,
+            data_estudo=datetime.now().date().isoformat(),
+            horario_inicio="",
+            horario_fim="",
+            assunto="Português",
+            topico_id="",
+            tipo_registro="estudo",
+            nome_simulado="",
+            quantidade_questoes=10,
+            total_acertos=8,
+            total_erros=2,
+            observacao="",
+            status="concluido",
+        ))
+
+        with Session(self.engine) as session:
+            registros = session.exec(select(EstudoSessao)).all()
+        self.assertIn("success=erro_topico", resposta.headers["location"])
+        self.assertEqual(registros, [])
+
     def test_weekly_action_preserves_existing_cell_and_fills_empty_cells(self):
         concurso_id = self._criar_concurso_e_edital([
             {
@@ -394,12 +552,12 @@ class EstudosEditalVerticalizadoTemplateTests(unittest.TestCase):
             concurso_ativo=SimpleNamespace(nome="TJRO", cargo="Analista", modo_quadro="semanal"),
             registro_edital=SimpleNamespace(edital_nome="Edital", cargo="Analista"),
             conteudo_edital=[
-                {"materia": "Português", "pagina": "42", "topicos": [
-                    {"texto": "Tópico A", "status": "nao_iniciado"},
-                    {"texto": "Tópico B", "status": "nao_iniciado"},
+                {"materia": "Português", "pagina": "42", "percentual_acertos": 75.0, "topicos": [
+                    {"texto": "Tópico A", "status": "nao_iniciado", "percentual_acertos": 80.0},
+                    {"texto": "Tópico B", "status": "nao_iniciado", "percentual_acertos": None},
                 ]},
-                {"materia": "História", "pagina": "42", "topicos": [
-                    {"texto": "Tópico C", "status": "nao_iniciado"},
+                {"materia": "História", "pagina": "42", "percentual_acertos": None, "topicos": [
+                    {"texto": "Tópico C", "status": "nao_iniciado", "percentual_acertos": None},
                 ]},
             ],
             analise_disponivel=None,
@@ -426,6 +584,10 @@ class EstudosEditalVerticalizadoTemplateTests(unittest.TestCase):
             )
         ]
         self.assertEqual(indices, [(0, 0), (0, 1), (1, 0)])
+        self.assertIn("Acertos:", html)
+        self.assertIn("75%", html)
+        self.assertIn("80%", html)
+        self.assertIn("—", html)
 
 
 class EstudosRaioXTemplateTests(unittest.TestCase):

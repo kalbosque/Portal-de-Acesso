@@ -279,6 +279,7 @@ class EstudoSessao(SQLModel, table=True):
     horario_inicio: Optional[str] = None
     horario_fim: Optional[str] = None
     assunto: str = Field(index=True)
+    topico_id: Optional[str] = Field(default=None, max_length=32)
     tipo_registro: str = Field(default="estudo", index=True)
     nome_simulado: Optional[str] = None
     quantidade_questoes: int = Field(default=0)
