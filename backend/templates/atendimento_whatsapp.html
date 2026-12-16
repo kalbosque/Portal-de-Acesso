@@ -1748,6 +1748,35 @@
         return String(value || '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
     }
 
+    function formatMessageText(text) {
+        return String(text || '').split(/(https?:\/\/[^\s<>"']+)/gi).map(segment => {
+            if (!/^https?:\/\//i.test(segment)) {
+                return escapeHtml(segment).replace(/\n/g, '<br>');
+            }
+
+            let urlText = segment;
+            let trailing = '';
+            while (/[.,!?;:]$/.test(urlText)) {
+                trailing = urlText.slice(-1) + trailing;
+                urlText = urlText.slice(0, -1);
+            }
+            while (urlText.endsWith(')') && (urlText.match(/\(/g) || []).length < (urlText.match(/\)/g) || []).length) {
+                trailing = ')' + trailing;
+                urlText = urlText.slice(0, -1);
+            }
+
+            try {
+                const url = new URL(urlText);
+                if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) {
+                    return escapeHtml(segment);
+                }
+                return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline decoration-sky-300/50 underline-offset-2 break-all hover:text-sky-200">${escapeHtml(urlText)}</a>${escapeHtml(trailing)}`;
+            } catch (_) {
+                return escapeHtml(segment);
+            }
+        }).join('');
+    }
+
     function reactionPeopleTitle(message) {
         try {
             const people = JSON.parse(message.reacao_detalhes || '[]');
@@ -3489,7 +3518,7 @@
             : String(m.mensagem || '[Mensagem recebida]');
         const media = mediaInfo;
 
-        let formattedMsg = messageText.replace(/\n/g, '<br>');
+        let formattedMsg = formatMessageText(messageText);
         if (media) {
             let mediaUrl = media.url;
             if (mediaUrl && mediaUrl.startsWith('/')) {

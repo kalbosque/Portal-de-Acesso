@@ -43,6 +43,8 @@
     "notification:allow-check-permissions",
     "notification:allow-is-permission-granted",
     "notification:allow-permission-state",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
     "updater:default"
   ]
 }
