@@ -2,9 +2,10 @@ import asyncio
 import json
 import re
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 from sqlmodel import Session, SQLModel, create_engine, select
@@ -15,11 +16,44 @@ from main import (
     _conteudo_para_verticalizar,
     _materias_analista_sistemas_rondonia,
     _normalizar_conteudo_verticalizado,
+    _study_user_is_online,
     EstudoConcurso,
     EstudoEditalVerticalizado,
     EstudoPlano,
     EstudoSessao,
 )
+
+
+class EstudosAdminPresenceTests(unittest.TestCase):
+    def test_normalizes_naive_utc_last_seen_and_allows_small_heartbeat_delays(self):
+        now = datetime(2026, 12, 16, 16, 0, tzinfo=timezone.utc)
+
+        self.assertTrue(_study_user_is_online(now.replace(tzinfo=None), now))
+        self.assertTrue(_study_user_is_online(now - timedelta(minutes=2), now))
+        self.assertFalse(_study_user_is_online(now - timedelta(minutes=4), now))
+        self.assertFalse(_study_user_is_online(None, now))
+
+    def test_presence_poll_refreshes_authenticated_student_before_listing(self):
+        student = SimpleNamespace(
+            id=42,
+            role="estudante",
+            status_conta="ativo",
+            last_seen=datetime.now(timezone.utc),
+        )
+        session = MagicMock()
+        session.exec.return_value.all.return_value = [student]
+        session_context = MagicMock()
+        session_context.__enter__.return_value = session
+
+        with (
+            patch.object(main, "_get_study_admin_user", return_value=student),
+            patch.object(main, "Session", return_value=session_context),
+        ):
+            result = asyncio.run(main.estudos_admin_status(SimpleNamespace()))
+
+        self.assertEqual(result, {"success": True, "online_ids": [42]})
+        self.assertIn("UPDATE usuarios SET last_seen", str(session.execute.call_args.args[0]))
+        self.assertEqual(session.execute.call_args.args[1]["user_id"], 42)
 
 
 class EstudosRaioXFeatureTests(unittest.TestCase):

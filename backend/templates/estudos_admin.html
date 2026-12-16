@@ -97,8 +97,9 @@
     async function atualizarStatusOnline() {
         try {
             const resposta = await fetch('/estudos/admin/status', { credentials: 'include', cache: 'no-store' });
+            if (!resposta.ok) throw new Error(`Falha ao consultar presença: HTTP ${resposta.status}`);
             const dados = await resposta.json();
-            if (!dados.success) return;
+            if (!dados.success) throw new Error('A consulta de presença não foi autorizada.');
             const online = new Set((dados.online_ids || []).map(Number));
             document.querySelectorAll('[data-online-status]').forEach((badge) => {
                 const estaOnline = online.has(Number(badge.dataset.onlineStatus));
@@ -112,8 +113,15 @@
                 dot.classList.toggle('bg-slate-500', !estaOnline);
                 label.textContent = estaOnline ? 'Online' : 'Offline';
             });
-        } catch (erro) {}
+        } catch (erro) {
+            console.error('Não foi possível atualizar o status dos estudantes:', erro);
+        }
     }
+    atualizarStatusOnline();
     setInterval(atualizarStatusOnline, 30000);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') atualizarStatusOnline();
+    });
+    window.addEventListener('focus', atualizarStatusOnline);
 </script>
 {% endblock %}

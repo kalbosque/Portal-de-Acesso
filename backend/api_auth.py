@@ -531,7 +531,7 @@ async def heartbeat(request: Request):
                 return response
 
             momento_login = datetime.now(timezone.utc)
-            session.execute(text("UPDATE usuarios SET last_seen = :last_seen, last_login = :last_login WHERE id = :user_id"), {"last_seen": momento_login, "last_login": momento_login, "user_id": user.id})
+            session.execute(text("UPDATE usuarios SET last_seen = :last_seen WHERE id = :user_id"), {"last_seen": momento_login, "user_id": user.id})
             session.commit()
             response = JSONResponse({"success": True})
             _set_session_cookies(response, user)

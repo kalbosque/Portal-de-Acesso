@@ -3329,6 +3329,19 @@ def _get_study_admin_user(request: Request):
         return None
 
 
+def _study_user_is_online(last_seen: Optional[datetime], now: Optional[datetime] = None) -> bool:
+    if not last_seen:
+        return False
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    else:
+        last_seen = last_seen.astimezone(timezone.utc)
+    return last_seen >= current_time.astimezone(timezone.utc) - timedelta(minutes=3)
+
+
 def _get_study_logo_url() -> str:
     upload_dir = os.path.join(BASE_DIR, "public_html", "uploads", "estudos")
     for extension in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
@@ -3344,8 +3357,6 @@ async def estudos_admin(request: Request, mensagem: str = None, erro: bool = Fal
         return RedirectResponse(url="/estudos")
     with Session(engine) as session:
         usuarios = session.exec(select(Usuario).where(Usuario.role == "estudante").order_by(Usuario.nome, Usuario.username)).all()
-        agora_local = datetime.now()
-        agora_utc = datetime.now(timezone.utc)
         online_ids = set()
         horarios_entrada = {}
         for usuario in usuarios:
@@ -3356,14 +3367,7 @@ async def estudos_admin(request: Request, mensagem: str = None, erro: bool = Fal
                 horarios_entrada[usuario.id] = momento_login.astimezone(ZoneInfo("America/Porto_Velho")).strftime("%d/%m/%Y às %H:%M")
             else:
                 horarios_entrada[usuario.id] = "Ainda não entrou"
-            if api_auth._is_account_status_denied(usuario) or not usuario.last_seen:
-                continue
-            ultimo_acesso = usuario.last_seen
-            if ultimo_acesso.tzinfo is None:
-                esta_online = ultimo_acesso >= agora_local - timedelta(minutes=2)
-            else:
-                esta_online = ultimo_acesso >= agora_utc - timedelta(minutes=2)
-            if esta_online:
+            if not api_auth._is_account_status_denied(usuario) and _study_user_is_online(usuario.last_seen):
                 online_ids.add(usuario.id)
     return templates.TemplateResponse(request=request, name="estudos_admin.html", context={"config": APP_CONFIG, "usuarios": usuarios, "online_ids": online_ids, "horarios_entrada": horarios_entrada, "mensagem": mensagem, "erro": erro, "estudos_logo_url": _get_study_logo_url()})
 
@@ -3425,22 +3429,20 @@ async def estudos_admin_logo(
 
 @app.get("/estudos/admin/status")
 async def estudos_admin_status(request: Request):
-    if not _get_study_admin_user(request):
+    admin_user = _get_study_admin_user(request)
+    if not admin_user:
         return {"success": False, "online_ids": []}
     with Session(engine) as session:
+        if admin_user.role == "estudante" and not api_auth._is_account_status_denied(admin_user):
+            session.execute(
+                text("UPDATE usuarios SET last_seen = :last_seen WHERE id = :user_id"),
+                {"last_seen": datetime.now(timezone.utc), "user_id": admin_user.id},
+            )
+            session.commit()
         usuarios = session.exec(select(Usuario).where(Usuario.role == "estudante")).all()
-    agora_local = datetime.now()
-    agora_utc = datetime.now(timezone.utc)
     online_ids = []
     for usuario in usuarios:
-        if api_auth._is_account_status_denied(usuario) or not usuario.last_seen:
-            continue
-        ultimo_acesso = usuario.last_seen
-        if ultimo_acesso.tzinfo is None:
-            esta_online = ultimo_acesso >= agora_local - timedelta(minutes=2)
-        else:
-            esta_online = ultimo_acesso >= agora_utc - timedelta(minutes=2)
-        if esta_online:
+        if not api_auth._is_account_status_denied(usuario) and _study_user_is_online(usuario.last_seen):
             online_ids.append(usuario.id)
     return {"success": True, "online_ids": online_ids}
 
