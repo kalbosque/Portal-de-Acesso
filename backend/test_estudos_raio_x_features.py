@@ -487,6 +487,25 @@ class EstudosRaioXFeatureTests(unittest.TestCase):
             for topico in conteudo[0]["topicos"]
         ))
 
+    def test_keeps_software_tools_as_topics_of_the_previous_subject(self):
+        edital_text = """
+        CONTEUDO PROGRAMATICO
+        Conhecimentos Gerais
+        Noções de Informática
+        Google Drive: armazenamento em nuvem; compartilhamento de arquivos.
+        Google Workspace: documentos, planilhas e apresentações.
+        """
+
+        conteudo = _extrair_materias_genericas_verticalizadas(edital_text)
+
+        self.assertEqual(
+            [materia["materia"] for materia in conteudo],
+            ["Noções de Informática"],
+        )
+        topicos = " ".join(topico["texto"] for topico in conteudo[0]["topicos"])
+        self.assertIn("Google Drive", topicos)
+        self.assertIn("Google Workspace", topicos)
+
     def test_splits_continuous_midline_fcc_subjects_for_verticalizacao_and_raio_x(self):
         cargo = "Analista Judiciário – Área Apoio Especializado – Especialidade Tecnologia da Informação"
         edital_text = f"""

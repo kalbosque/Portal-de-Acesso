@@ -2037,6 +2037,26 @@ def _extrair_materias_genericas_verticalizadas(
         "todos os cargos",
         "observacoes",
     }
+    # Ferramentas e temas de informática podem aparecer no edital no mesmo
+    # formato de um cabeçalho inline (por exemplo, "Google Drive:"). Eles
+    # devem permanecer como conteúdo da disciplina anterior, não como matéria.
+    titulos_conteudo_conhecidos = {
+        "google drive",
+        "google workspace",
+        "gmail",
+        "google docs",
+        "google sheets",
+        "google meet",
+        "microsoft office",
+        "microsoft word",
+        "microsoft excel",
+        "microsoft powerpoint",
+        "windows",
+        "linux",
+        "internet",
+        "navegadores",
+        "correio eletronico",
+    }
     conectivos = {"a", "as", "ao", "aos", "da", "das", "de", "do", "dos", "e", "em", "para"}
     conectivos_fim_inline = conectivos | {"o", "os", "com", "por", "sobre", "entre", "como", "ou", "no", "na", "nos", "nas"}
     padrao_header_anterior = re.compile(
@@ -2056,6 +2076,7 @@ def _extrair_materias_genericas_verticalizadas(
             not titulo
             or len(titulo) > 180
             or normalizado in secoes
+            or normalizado in titulos_conteudo_conhecidos
             or normalizado.startswith((
                 "anexo ",
                 "cargo ",
