@@ -23,7 +23,7 @@
             {% if erro_pdf in ['extracao', 'sem_texto'] %}
             <p role="alert" class="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">Não foi possível ler o texto deste PDF. Envie um PDF com texto selecionável ou tente outra cópia do edital.</p>
             {% endif %}
-            <form method="post" action="/estudos/raio-x" enctype="multipart/form-data" class="mt-5 space-y-4">
+            <form method="post" action="/estudos/raio-x" enctype="multipart/form-data" class="mt-5 space-y-4" data-progress-title="Analisando edital em PDF..." data-progress-message="Identificando banca, cargo e matérias previstas no edital. Aguarde...">
                 <div>
                     <label class="mb-1 block text-xs font-bold text-slate-300">Banca</label>
                     <select name="banca" required class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-3 text-sm text-white">
@@ -49,13 +49,13 @@
             <div class="rounded-3xl border border-sky-500/20 bg-slate-900/70 p-6">
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div><p class="text-[10px] font-black uppercase tracking-widest text-sky-300">Resultado salvo</p><h2 class="mt-2 text-2xl font-black text-white">{{ analise.banca }}</h2><p class="mt-1 text-sm text-slate-400">{{ analise.cargo or 'Cargo não informado' }} · {{ analise.edital_nome }}</p></div>
-                    <form method="post" action="/estudos/raio-x/excluir" onsubmit="return appConfirmForm(event, 'Excluir esta análise? Essa ação não poderá ser desfeita.', {title:'Excluir análise', confirmText:'Excluir', danger:true});">
+                    <form method="post" action="/estudos/raio-x/excluir" onsubmit="return appConfirmForm(event, 'Excluir esta análise? Essa ação não poderá ser desfeita.', {title:'Excluir análise', confirmText:'Excluir', danger:true, loadingTitle:'Excluindo análise...', loadingMessage:'Removendo análise salva do histórico.'});">
                         <button type="submit" class="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-rose-300 hover:bg-rose-500 hover:text-white">Excluir análise</button>
                     </form>
                     <span class="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300">{{ dados.analise.paginas }} página(s) lida(s)</span>
                 </div>
                 <p class="mt-5 rounded-2xl border border-white/10 bg-slate-950/50 p-4 text-sm leading-6 text-slate-300">{{ dados.analise.descricao }}</p>
-                <form method="post" action="/estudos/raio-x/aplicar-quadro" class="mt-4" onsubmit="return appConfirmForm(event, 'Montar automaticamente o quadro desta semana com estas matérias? O quadro atual desta semana será substituído.', {title:'Substituir quadro da semana'});">
+                <form method="post" action="/estudos/raio-x/aplicar-quadro" class="mt-4" onsubmit="return appConfirmForm(event, 'Montar automaticamente o quadro desta semana com estas matérias? O quadro atual desta semana será substituído.', {title:'Substituir quadro da semana', loadingTitle:'Montando quadro de estudos...', loadingMessage:'Organizando as matérias do Raio-X no seu planejamento.'});">
                     <input type="hidden" name="analise_id" value="{{ analise.id }}">
                     <button class="rounded-xl bg-emerald-500 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-emerald-400">Montar quadro de estudos automaticamente</button>
                 </form>
@@ -78,21 +78,50 @@
             </div>
 
             <div class="grid gap-6 md:grid-cols-2">
-                <div class="rounded-3xl border border-emerald-500/20 bg-slate-900/70 p-6">
+                <div class="rounded-3xl border border-emerald-500/20 bg-slate-900/70 p-6 md:col-span-2">
                     <h3 class="text-lg font-black text-white">Matérias encontradas no edital</h3>
                     <p class="mt-1 text-xs text-slate-500">{{ dados.analise.escopo }}. Confira sempre o PDF original.</p>
                     {% if dados.analise.linha_cargo %}<p class="mt-2 rounded-lg border border-sky-500/10 bg-sky-500/5 px-3 py-2 text-[11px] text-sky-200"><strong>Linha usada:</strong> {{ dados.analise.linha_cargo }}</p>{% endif %}
-                    <div class="mt-4">
-                        <div class="mb-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Conhecimentos gerais</div>
-                        <div class="flex flex-wrap gap-2">{% for materia in dados.materias.gerais %}<span class="rounded-full bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">{{ materia }}</span>{% else %}<span class="text-xs text-slate-500">Nenhuma matéria geral identificada neste trecho.</span>{% endfor %}</div>
-                        <div class="mb-2 mt-4 text-[10px] font-black uppercase tracking-widest text-slate-500">Conhecimentos específicos</div>
-                        <div class="flex flex-wrap gap-2">{% for materia in dados.materias.especificas %}<span class="rounded-full bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200">{{ materia }}</span>{% else %}<span class="text-xs text-slate-500">Nenhuma matéria específica identificada neste trecho.</span>{% endfor %}</div>
+                    <div class="mt-5 grid gap-4 md:grid-cols-2">
+                        <div class="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+                            <div class="mb-3 flex items-center justify-between gap-2">
+                                <span class="text-xs font-black uppercase tracking-wider text-emerald-300">Conhecimentos gerais / básicos</span>
+                                <span class="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-black text-emerald-200">{{ dados.materias.gerais|length }} matéria(s)</span>
+                            </div>
+                            <div class="flex flex-wrap gap-2">{% for materia in dados.materias.gerais %}<span class="rounded-full border border-emerald-500/20 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-100">{{ materia }}</span>{% else %}<span class="text-xs text-slate-500">Nenhuma matéria geral identificada neste trecho.</span>{% endfor %}</div>
+                        </div>
+                        <div class="rounded-2xl border border-sky-500/25 bg-sky-500/5 p-4">
+                            <div class="mb-3 flex items-center justify-between gap-2">
+                                <span class="text-xs font-black uppercase tracking-wider text-sky-300">Conhecimentos específicos</span>
+                                <span class="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[10px] font-black text-sky-200">{{ dados.materias.especificas|length }} matéria(s)</span>
+                            </div>
+                            <div class="flex flex-wrap gap-2">{% for materia in dados.materias.especificas %}<span class="rounded-full border border-sky-500/20 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-100">{{ materia }}</span>{% else %}<span class="text-xs text-slate-500">Nenhuma matéria específica identificada neste trecho.</span>{% endfor %}</div>
+                        </div>
                     </div>
                 </div>
                 <div class="rounded-3xl border border-amber-500/20 bg-slate-900/70 p-6 md:col-span-2">
                     <h3 class="text-lg font-black text-white">Prioridade inicial de estudo</h3>
                     <p class="mt-2 text-xs text-slate-500">Sugestão baseada nas matérias encontradas. Confirme os pesos e o número de questões no edital.</p>
-                    <div class="mt-4 grid gap-2 sm:grid-cols-2">{% for item in dados.analise.prioridades %}<div class="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/40 px-3 py-3"><div><p class="text-sm font-bold text-white">{{ item.materia }}</p><p class="mt-1 text-[11px] text-slate-500">{{ item.motivo }}</p></div><span class="rounded-full {% if item.prioridade == 'Alta' %}bg-rose-500/15 text-rose-200{% else %}bg-amber-500/15 text-amber-200{% endif %} px-2 py-1 text-[10px] font-black uppercase">{{ item.prioridade }}</span></div>{% else %}<p class="text-sm text-slate-500">Nenhuma matéria suficiente para sugerir prioridades.</p>{% endfor %}</div>
+                    {% set prios_especificas = dados.analise.prioridades | selectattr('prioridade', 'equalto', 'Alta') | list %}
+                    {% set prios_gerais = dados.analise.prioridades | rejectattr('prioridade', 'equalto', 'Alta') | list %}
+                    {% if prios_especificas or prios_gerais %}
+                    <div class="mt-4 space-y-5">
+                        {% if prios_especificas %}
+                        <div>
+                            <p class="mb-2 text-[11px] font-black uppercase tracking-wider text-sky-300">Conhecimentos específicos · Prioridade Alta</p>
+                            <div class="grid gap-2 sm:grid-cols-2">{% for item in prios_especificas %}<div class="flex items-center justify-between gap-2 rounded-xl border border-sky-500/20 bg-slate-950/40 px-3 py-3"><div><p class="text-sm font-bold text-white">{{ item.materia }}</p><p class="mt-1 text-[11px] text-slate-500">{{ item.motivo }}</p></div><span class="shrink-0 rounded-full bg-rose-500/15 px-2 py-1 text-[10px] font-black uppercase text-rose-200">{{ item.prioridade }}</span></div>{% endfor %}</div>
+                        </div>
+                        {% endif %}
+                        {% if prios_gerais %}
+                        <div>
+                            <p class="mb-2 text-[11px] font-black uppercase tracking-wider text-emerald-300">Conhecimentos gerais / básicos · Prioridade Média</p>
+                            <div class="grid gap-2 sm:grid-cols-2">{% for item in prios_gerais %}<div class="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-slate-950/40 px-3 py-3"><div><p class="text-sm font-bold text-white">{{ item.materia }}</p><p class="mt-1 text-[11px] text-slate-500">{{ item.motivo }}</p></div><span class="shrink-0 rounded-full bg-amber-500/15 px-2 py-1 text-[10px] font-black uppercase text-amber-200">{{ item.prioridade }}</span></div>{% endfor %}</div>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% else %}
+                    <p class="mt-4 text-sm text-slate-500">Nenhuma matéria suficiente para sugerir prioridades.</p>
+                    {% endif %}
                 </div>
                 <div class="rounded-3xl border border-amber-500/20 bg-slate-900/70 p-6">
                     <h3 class="text-lg font-black text-white">Foco orientativo da banca</h3>
@@ -124,4 +153,44 @@
         </section>
     </div>
 </div>
+<script>
+(() => {
+    const notify = window.appNotify;
+    if (typeof notify !== 'function') return;
+    try {
+        const url = new URL(window.location.href);
+        const analiseId = url.searchParams.get('analise_id');
+        const erro = url.searchParams.get('erro');
+        const mensagem = url.searchParams.get('mensagem');
+        if (analiseId) {
+            notify({
+                title: 'Raio-X concluído!',
+                message: 'Matérias e perfil da banca extraídos com sucesso.',
+                type: 'success',
+                duration: 4500,
+            });
+            url.searchParams.delete('analise_id');
+            window.history.replaceState(null, '', url.toString());
+        } else if (erro) {
+            notify({
+                title: 'Erro ao ler o PDF',
+                message: 'Não foi possível ler o texto deste PDF. Envie um arquivo com texto selecionável.',
+                type: 'error',
+                duration: 6000,
+            });
+            url.searchParams.delete('erro');
+            window.history.replaceState(null, '', url.toString());
+        } else if (mensagem === 'erro') {
+            notify({
+                title: 'Atenção',
+                message: 'Não foi possível concluir a operação solicitada.',
+                type: 'error',
+                duration: 5500,
+            });
+            url.searchParams.delete('mensagem');
+            window.history.replaceState(null, '', url.toString());
+        }
+    } catch (_) {}
+})();
+</script>
 {% endblock %}

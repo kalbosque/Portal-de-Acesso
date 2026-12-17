@@ -1748,15 +1748,14 @@ def _extrair_contexto_cargo(texto: str, cargo: str) -> tuple[str, bool, str]:
                     maior = len(tokens)
                     break
     # Fallback para abreviações presentes no edital (ex.: ACE).
-    for indice in indices_busca:
-        linha = " ".join(linhas[indice:min(fim_conteudo, indice + 3)])
-        if melhor is not None:
-            break
-        normalizada = _normalizar_raio_x(linha)
-        pontuacao = sum(1 for token in tokens if re.search(rf"\b{re.escape(token)}\b", normalizada))
-        if pontuacao > maior:
-            maior = pontuacao
-            melhor = indice
+    if melhor is None:
+        for indice in indices_busca:
+            linha = " ".join(linhas[indice:min(fim_conteudo, indice + 3)])
+            normalizada = _normalizar_raio_x(linha)
+            pontuacao = sum(1 for token in tokens if re.search(rf"\b{re.escape(token)}\b", normalizada))
+            if pontuacao > maior:
+                maior = pontuacao
+                melhor = indice
     # Uma palavra solta pode aparecer em regras, documentos ou atribuiÃ§Ãµes
     # e nÃ£o representar o cargo. Para cargos com mais de um termo, exige a
     # combinaÃ§Ã£o de pelo menos dois termos antes de recortar o edital.
@@ -1778,32 +1777,83 @@ def _extrair_contexto_cargo(texto: str, cargo: str) -> tuple[str, bool, str]:
     inicio = melhor
     # Alguns editais listam as disciplinas e os conteúdos programáticos em
     # várias páginas. O limite anterior de 90 linhas cortava matérias válidas.
-    fim = min(fim_conteudo, melhor + 300)
+    fim = min(fim_conteudo, melhor + 600)
+    padrao_novo_cargo = re.compile(
+        r"^(?:"
+        r"(?:cargo|funcao|funcao publica|conteudo programatico)\s*[:\-]"
+        r"|conhecimentos\s+(?:basicos|gerais|especificos)(?:\s+para|\s*[:\-–—]|$)"
+        r"|\d{1,3}\s*[–\-—]\s*(?:cargo\b|.*?\b(?:judiciari[oa]|administrativ[oa]|especializado|especialidade|analista|tecnico|auxiliar|oficial|auditor|procurador|agente)\b)"
+        r")"
+    )
     # Não atravessa o começo de outro cargo/área do conteúdo programático.
-    for indice in range(melhor + 8, fim):
+    for indice in range(melhor + 3, fim):
         linha_original = linhas[indice]
-        linha = _normalizar_raio_x(linhas[indice])
-        if re.match(r"^(cargo|funcao|funcao publica|conteudo programatico)\s*[:\-]", linha) or (linha_original.isupper() and len(linha_original.split()) <= 12):
+        linha = _normalizar_raio_x(re.sub(r"[–—]", "-", linha_original))
+        if padrao_novo_cargo.match(linha):
+            fim = indice
+            break
+        if indice >= melhor + 8 and linha_original.isupper() and len(linha_original.split()) <= 12:
             fim = indice
             break
     return "\n".join(linhas[inicio:fim]), True, linhas[melhor]
 
-def _extrair_contexto_geral(texto: str) -> str:
-    """Lê somente blocos explicitamente comuns a todos os cargos."""
+def _extrair_contexto_geral(texto: str, cargo: str = "") -> str:
+    """Lê blocos comuns ou o bloco de conhecimentos básicos específico do cargo."""
     texto_programatico = _extrair_secao_conteudo_programatico(texto) or texto or ""
     linhas = [linha.strip() for linha in texto_programatico.splitlines()]
-    marcadores = ("conhecimentos gerais", "conhecimentos básicos", "conteúdo comum", "prova de conhecimentos gerais")
+    marcadores = ("conhecimentos gerais", "conhecimentos basicos", "conteudo comum", "prova de conhecimentos gerais")
+    padrao_novo_bloco = re.compile(
+        r"^(?:conhecimentos\s+especificos\b|(?:conhecimentos\s+(?:basicos|gerais)|conteudo\s+comum|prova\s+de\s+conhecimentos\s+gerais)(?:\s+(?:para|de|do|da|dos|das)\b|\s*[\(\-–—]|$))"
+    )
+    blocos = []
+    ultimo_fim = 0
     for indice, linha in enumerate(linhas):
+        if indice < ultimo_fim:
+            continue
         normalizada = _normalizar_raio_x(linha)
-        if any(_normalizar_raio_x(marcador) in normalizada for marcador in marcadores):
+        if any(marcador in normalizada for marcador in marcadores):
             fim = len(linhas)
             for proximo in range(indice + 1, len(linhas)):
                 normalizada_proxima = _normalizar_raio_x(linhas[proximo])
-                if normalizada_proxima.startswith("conhecimentos especificos"):
+                if padrao_novo_bloco.match(normalizada_proxima):
                     fim = proximo
                     break
-            return "\n".join(linhas[indice:fim])
-    return ""
+            blocos.append((indice, fim))
+            ultimo_fim = fim
+    cargo_norm = re.sub(r"[^a-z0-9]+", " ", _normalizar_raio_x(cargo)).strip()
+    if not blocos:
+        padrao_nivel = re.compile(r"^nivel\s+(?:medio|superior|fundamental)\b")
+        for indice, linha in enumerate(linhas):
+            if indice < ultimo_fim:
+                continue
+            normalizada = _normalizar_raio_x(linha).strip(" .:-")
+            if padrao_nivel.match(normalizada):
+                fim = len(linhas)
+                for proximo in range(indice + 1, len(linhas)):
+                    proxima_norm = _normalizar_raio_x(linhas[proximo]).strip(" .:-")
+                    if proxima_norm.startswith("conhecimentos especificos") or padrao_nivel.match(proxima_norm):
+                        fim = proximo
+                        break
+                blocos.append((indice, fim))
+                ultimo_fim = fim
+        if not blocos:
+            return ""
+        eh_superior = any(termo in cargo_norm for termo in ("superior", "analista", "auditor", "procurador", "medico", "enfermeiro", "contador"))
+        nivel_alvo = "nivel superior" if eh_superior else ("nivel medio" if any(termo in cargo_norm for termo in ("medio", "tecnico", "auxiliar", "agente")) else "")
+        if nivel_alvo:
+            for inicio, fim in blocos:
+                if _normalizar_raio_x(linhas[inicio]).strip(" .:-").startswith(nivel_alvo):
+                    return "\n".join(linhas[inicio:fim])
+        inicio, fim = blocos[0]
+        return "\n".join(linhas[inicio:fim])
+    if cargo_norm:
+        for inicio, fim in blocos:
+            cabecalho = " ".join(linhas[inicio:min(fim, inicio + 8)])
+            cabecalho_norm = re.sub(r"[^a-z0-9]+", " ", _normalizar_raio_x(cabecalho)).strip()
+            if cargo_norm in cabecalho_norm:
+                return "\n".join(linhas[inicio:fim])
+    inicio, fim = blocos[0]
+    return "\n".join(linhas[inicio:fim])
 
 def _extrair_materias_edital(texto: str) -> dict:
     """Extrai matérias somente do trecho selecionado do cargo."""
@@ -1834,7 +1884,8 @@ def _extrair_materias_edital(texto: str) -> dict:
     normalizado = _normalizar_raio_x(texto)
     gerais, especificas = [], []
     for materia, grupo in padroes:
-        if _normalizar_raio_x(materia) in normalizado:
+        termo = _normalizar_raio_x(materia)
+        if re.search(rf"(?<![a-z0-9]){re.escape(termo)}(?![a-z0-9])", normalizado):
             (gerais if grupo == "geral" else especificas).append(materia)
     # "Redação Oficial" contém a palavra redação, mas não significa prova
     # discursiva. Evita exibir duas matérias para cargos de nível médio.
@@ -1910,7 +1961,8 @@ def _pagina_da_materia(paginas: list[str], materia: str) -> int | None:
         for indice in range(inicio_programatico, len(paginas)):
             pagina = paginas[indice] or ""
             for linha in pagina.splitlines():
-                if _normalizar_raio_x(linha).strip(" .:-") == procurada:
+                normalizada = _normalizar_raio_x(linha).strip(" .:-")
+                if normalizada == procurada or normalizada.startswith(f"{procurada}:"):
                     return indice + 1
             if indice > inicio_programatico and any(
                 re.match(r"^anexo\s+(?:[ivxlcdm]+|\d+)\b", _normalizar_raio_x(linha).strip())
@@ -1920,7 +1972,8 @@ def _pagina_da_materia(paginas: list[str], materia: str) -> int | None:
         return None
     for numero, pagina in enumerate(paginas, start=1):
         for linha in (pagina or "").splitlines():
-            if _normalizar_raio_x(linha).strip(" .:-") == procurada:
+            normalizada = _normalizar_raio_x(linha).strip(" .:-")
+            if normalizada == procurada or normalizada.startswith(f"{procurada}:"):
                 return numero
     return None
 
@@ -1963,7 +2016,11 @@ def _extrair_materias_genericas_verticalizadas(
     texto: str,
     paginas: list[str] | None = None,
 ) -> list[dict]:
-    linhas = [linha.strip() for linha in (texto or "").splitlines()]
+    linhas = [
+        linha.strip()
+        for linha in (texto or "").splitlines()
+        if not re.fullmatch(r"\d{1,4}", linha.strip())
+    ]
     marcadores_topico = re.compile(
         r"(?<![A-Za-z0-9])(?:\d{1,2}(?:\.\d{1,3}){0,3}[.)-]|[IVXLCDM]{1,5}[.)-]|[a-z][.)-])\s+"
     )
@@ -1978,14 +2035,47 @@ def _extrair_materias_genericas_verticalizadas(
         "nivel medio",
         "nivel superior",
         "todos os cargos",
+        "observacoes",
     }
     conectivos = {"a", "as", "ao", "aos", "da", "das", "de", "do", "dos", "e", "em", "para"}
+    conectivos_fim_inline = conectivos | {"o", "os", "com", "por", "sobre", "entre", "como", "ou", "no", "na", "nos", "nas"}
+    padrao_header_anterior = re.compile(
+        r"^(?:cargo|conhecimentos\s+(?:basicos|gerais|especificos)|\d{1,3}\s*[–\-—]\s+)"
+    )
 
     def eh_titulo_case(titulo: str) -> bool:
         palavras = re.findall(r"[A-Za-zÀ-ÿ]+", titulo)
         return bool(palavras) and all(
             palavra[0].isupper() or palavra.casefold() in conectivos
             for palavra in palavras
+        )
+
+    def titulo_excluido(titulo: str) -> bool:
+        normalizado = _normalizar_raio_x(re.sub(r"[–—]", "-", titulo)).strip(" .:-")
+        return (
+            not titulo
+            or len(titulo) > 180
+            or normalizado in secoes
+            or normalizado.startswith((
+                "anexo ",
+                "cargo ",
+                "cargo:",
+                "conteudo programatico",
+                "edital ",
+                "nivel medio ",
+                "nivel superior ",
+                "programa das provas",
+                "prova objetiva ",
+                "provas objetivas ",
+                "para todos os cargos",
+            ))
+            or bool(re.match(r"^\d{1,3}\s*-\s*.*?\b(?:analista|tecnico|judiciari[oa]|administrativ[oa]|cargo)\b", normalizado))
+            or (
+                normalizado.startswith(("conhecimentos gerais", "conhecimentos basicos"))
+                and ("cargo" in normalizado or "todos os cargos" in normalizado)
+            )
+            or normalizado.startswith("conhecimentos especificos nivel")
+            or (normalizado.startswith("conhecimentos especificos") and "cargo" in normalizado)
         )
 
     def cabecalho_materia(indice: int) -> str | None:
@@ -2030,33 +2120,69 @@ def _extrair_materias_genericas_verticalizadas(
                     ):
                         return None
 
-        normalizado = _normalizar_raio_x(titulo).strip(" .:-")
-        if (
-            not titulo
-            or len(titulo) > 180
-            or normalizado in secoes
-            or normalizado.startswith((
-                "anexo ",
-                "cargo ",
-                "cargo:",
-                "conteudo programatico",
-                "edital ",
-                "nivel medio ",
-                "nivel superior ",
-                "programa das provas",
-                "prova objetiva ",
-                "provas objetivas ",
-                "para todos os cargos",
-            ))
-            or (
-                normalizado.startswith(("conhecimentos gerais", "conhecimentos basicos"))
-                and ("cargo" in normalizado or "todos os cargos" in normalizado)
-            )
-            or normalizado.startswith("conhecimentos especificos nivel")
-            or (normalizado.startswith("conhecimentos especificos") and "cargo" in normalizado)
-        ):
+        if titulo_excluido(titulo):
             return None
         return titulo
+
+    def validar_par_inline(titulo: str, resto: str) -> tuple[str, str] | None:
+        titulo = titulo.strip(" .:-")
+        resto = resto.strip()
+        if (
+            not titulo
+            or not resto
+            or len(titulo) < 3
+            or len(titulo) > 110
+            or len(titulo.split()) > 15
+            or not titulo[0].isupper()
+            or re.search(r"[.;?!]", titulo)
+            or re.match(r"^\d", titulo)
+        ):
+            return None
+        normalizado = _normalizar_raio_x(re.sub(r"[–—]", "-", titulo)).strip(" .:-")
+        if (
+            titulo_excluido(titulo)
+            or re.match(
+                r"^(?:da|das|de|do|dos|em|no|na|nos|nas|ao|aos|a|as|o|os|sobre|para|com|por|lei|decreto|portaria|resolucao|instrucao|sumula|artigo|inciso|paragrafo)\b",
+                normalizado,
+            )
+            or normalizado.split()[-1] in conectivos_fim_inline
+            or not re.match(r"^[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ0-9]", resto)
+        ):
+            return None
+        return titulo, resto
+
+    def cabecalho_inline(indice: int) -> tuple[str, str, int] | None:
+        linha = linhas[indice]
+        if not linha:
+            return None
+        inicio_paragrafo = (
+            indice == 0
+            or not linhas[indice - 1]
+            or linhas[indice - 1].endswith((".", "!", "?"))
+            or bool(padrao_header_anterior.match(_normalizar_raio_x(re.sub(r"[–—]", "-", linhas[indice - 1]))))
+        )
+        if not inicio_paragrafo:
+            return None
+        if ":" in linha:
+            candidato = linha
+            inicio_corpo = indice + 1
+        elif (
+            len(linha) <= 105
+            and linha[0].isupper()
+            and not linha.endswith((".", ";", "!", "?"))
+            and indice + 1 < len(linhas)
+            and ":" in linhas[indice + 1]
+        ):
+            candidato = f"{linha} {linhas[indice + 1]}"
+            inicio_corpo = indice + 2
+        else:
+            return None
+
+        titulo, resto = candidato.split(":", 1)
+        validado = validar_par_inline(titulo, resto)
+        if not validado:
+            return None
+        return validado[0], validado[1], inicio_corpo
 
     def extrair_topicos(bloco: list[str]) -> list[str]:
         conteudo_bloco = re.sub(r"\s+", " ", " ".join(bloco)).strip()
@@ -2071,54 +2197,182 @@ def _extrair_materias_genericas_verticalizadas(
                 topicos.extend(_separar_topicos_programaticos(item))
             return topicos
 
+        padrao_bullet = re.compile(r"^\s*([-–—•▪●○*])\s+(.+)$")
+        matches_bullet = [padrao_bullet.match(linha) for linha in bloco]
+        indices_bullet = [idx for idx, match in enumerate(matches_bullet) if match]
+        usar_modo_bullet = bool(indices_bullet) and (
+            len(indices_bullet) >= 2
+            or indices_bullet[0] == 0
+            or matches_bullet[indices_bullet[0]].group(1) in "•▪●○*"
+        )
+        if not usar_modo_bullet:
+            return _separar_topicos_programaticos(conteudo_bloco) if conteudo_bloco else []
+
         topicos = []
+        prefixo_linhas = [linha for linha in bloco[:indices_bullet[0]] if linha]
+        if prefixo_linhas:
+            topicos.extend(_separar_topicos_programaticos(" ".join(prefixo_linhas)))
         atual = ""
-        for linha in bloco:
-            item_bullet = re.match(r"^\s*[-–—•▪●○*]\s*(.+)$", linha)
+        for idx, linha in enumerate(bloco):
+            item_bullet = matches_bullet[idx]
             if item_bullet:
                 if atual:
                     topicos.extend(_dividir_topico_verticalizado(atual))
-                atual = item_bullet.group(1).strip()
+                atual = item_bullet.group(2).strip()
             elif atual and linha:
                 atual = f"{atual} {linha}"
         if atual:
             topicos.extend(_dividir_topico_verticalizado(atual))
-        elif conteudo_bloco:
-            topicos.extend(_separar_topicos_programaticos(conteudo_bloco))
         return topicos
 
-    cabecalhos = [
-        (indice, nome)
-        for indice in range(len(linhas))
-        if (nome := cabecalho_materia(indice))
-    ]
-    materias = []
-    indices_por_materia = {}
-    for posicao, (inicio, nome) in enumerate(cabecalhos):
-        fim = cabecalhos[posicao + 1][0] if posicao + 1 < len(cabecalhos) else len(linhas)
-        topicos = extrair_topicos(linhas[inicio + 1:fim])
-        if not topicos:
+    def montar_materias(itens: list[tuple[str, list[str]]]) -> list[dict]:
+        materias = []
+        indices_por_materia = {}
+        for nome, bloco in itens:
+            topicos = extrair_topicos(bloco)
+            if not topicos:
+                continue
+            chave = _normalizar_raio_x(nome).strip(" .:-")
+            if chave in indices_por_materia:
+                existente = materias[indices_por_materia[chave]]
+                existentes = {_normalizar_raio_x(item["texto"]) for item in existente["topicos"]}
+                for topico in topicos:
+                    chave_topico = _normalizar_raio_x(topico)
+                    if chave_topico not in existentes:
+                        existente["topicos"].append({"texto": topico, "status": "nao_iniciado"})
+                        existentes.add(chave_topico)
+                continue
+            indices_por_materia[chave] = len(materias)
+            materias.append({
+                "materia": nome,
+                "pagina": _pagina_da_materia(paginas or [], nome),
+                "topicos": [
+                    {"texto": topico, "status": "nao_iniciado"}
+                    for topico in topicos
+                ],
+            })
+        return materias
+
+    cabecalhos_standalone = []
+    for indice in range(len(linhas)):
+        if not linhas[indice]:
             continue
-        chave = _normalizar_raio_x(nome).strip(" .:-")
-        if chave in indices_por_materia:
-            existente = materias[indices_por_materia[chave]]
-            existentes = {_normalizar_raio_x(item["texto"]) for item in existente["topicos"]}
-            for topico in topicos:
-                chave_topico = _normalizar_raio_x(topico)
-                if chave_topico not in existentes:
-                    existente["topicos"].append({"texto": topico, "status": "nao_iniciado"})
-                    existentes.add(chave_topico)
-            continue
-        indices_por_materia[chave] = len(materias)
-        materias.append({
-            "materia": nome,
-            "pagina": _pagina_da_materia(paginas or [], nome),
-            "topicos": [
-                {"texto": topico, "status": "nao_iniciado"}
-                for topico in topicos
-            ],
-        })
+        if (nome := cabecalho_materia(indice)):
+            cabecalhos_standalone.append((indice, nome, "", indice + 1))
+
+    materias = montar_materias([
+        (
+            nome,
+            linhas[inicio_corpo:(cabecalhos_standalone[pos + 1][0] if pos + 1 < len(cabecalhos_standalone) else len(linhas))],
+        )
+        for pos, (_, nome, _, inicio_corpo) in enumerate(cabecalhos_standalone)
+    ])
+
+    if not materias:
+        cabecalhos_inline = []
+        indice = 0
+        while indice < len(linhas):
+            if not linhas[indice]:
+                indice += 1
+                continue
+            if (inline := cabecalho_inline(indice)):
+                nome, resto, inicio_corpo = inline
+                cabecalhos_inline.append((indice, nome, resto, inicio_corpo))
+                indice = inicio_corpo
+                continue
+            indice += 1
+
+        materias = montar_materias([
+            (nome, ([texto_inicial] if texto_inicial else []) + linhas[inicio_corpo:(cabecalhos_inline[pos + 1][0] if pos + 1 < len(cabecalhos_inline) else len(linhas))])
+            for pos, (_, nome, texto_inicial, inicio_corpo) in enumerate(cabecalhos_inline)
+        ])
+
+    if len(materias) <= 1 and linhas:
+        texto_unificado = re.sub(r"\s+", " ", " ".join(linha for linha in linhas if linha)).strip()
+        sentencas = re.split(r"(?<=\.)\s+(?=[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ])", texto_unificado)
+        agrupadas: list[tuple[str, list[str]]] = []
+        for sentenca in sentencas:
+            if ":" in sentenca:
+                titulo, resto = sentenca.split(":", 1)
+                validado = validar_par_inline(titulo, resto)
+                if validado:
+                    agrupadas.append((validado[0], [validado[1]]))
+                    continue
+            if agrupadas:
+                agrupadas[-1][1].append(sentenca)
+        materias_continuas = montar_materias(agrupadas)
+        if len(materias_continuas) > len(materias):
+            return materias_continuas
+
     return materias
+
+
+def _extrair_corpo_cargo(cargo_texto: str, cargo_linha: str, cargo: str) -> str:
+    linhas_cargo = cargo_texto.splitlines()
+    indice_cargo = next(
+        (
+            indice
+            for indice, linha in enumerate(linhas_cargo)
+            if _normalizar_raio_x(linha).strip() == _normalizar_raio_x(cargo_linha).strip()
+        ),
+        -1,
+    )
+    cargo_norm_limpo = re.sub(r"[^a-z0-9]+", " ", _normalizar_raio_x(cargo)).strip()
+    if indice_cargo >= 0 and cargo_norm_limpo:
+        tokens_cargo = {token for token in cargo_norm_limpo.split() if len(token) >= 2}
+        acumulado = re.sub(r"[^a-z0-9]+", " ", _normalizar_raio_x(linhas_cargo[indice_cargo])).strip()
+        tokens_encontrados = set(acumulado.split()) & tokens_cargo
+        limite_continuacao = min(len(linhas_cargo) - 1, indice_cargo + 3)
+        while cargo_norm_limpo not in acumulado and indice_cargo < limite_continuacao:
+            proxima_raw = linhas_cargo[indice_cargo + 1].strip()
+            proxima_limpa = re.sub(r"[^a-z0-9]+", " ", _normalizar_raio_x(proxima_raw)).strip()
+            if (
+                not proxima_limpa
+                or ";" in proxima_raw
+                or ":" in proxima_raw
+                or re.match(r"^\d+[.)]\s+", proxima_raw)
+            ):
+                break
+            tokens_proxima = set(proxima_limpa.split()) & tokens_cargo
+            novos_tokens = tokens_proxima - tokens_encontrados
+            palavras_proxima = proxima_limpa.split()
+            if not novos_tokens or len(palavras_proxima) > len(tokens_proxima) + 4:
+                break
+            indice_cargo += 1
+            tokens_encontrados |= novos_tokens
+            acumulado = f"{acumulado} {proxima_limpa}"
+    return "\n".join(linhas_cargo[indice_cargo + 1:]) if indice_cargo >= 0 else cargo_texto
+
+
+def _extrair_materias_para_raio_x(texto: str, cargo: str) -> dict | None:
+    texto_programatico = _extrair_secao_conteudo_programatico(texto)
+    if not texto_programatico:
+        return None
+    contexto_geral = _extrair_contexto_geral(texto_programatico, cargo)
+    materias_gerais = _extrair_materias_genericas_verticalizadas(contexto_geral)
+    gerais = [item["materia"] for item in materias_gerais]
+
+    especificas = []
+    cargo_texto, cargo_encontrado, cargo_linha = _extrair_contexto_cargo(texto_programatico, cargo)
+    if cargo_encontrado and not re.match(
+        r"^(?:conhecimentos\s+(?:basicos|gerais)|conteudo\s+comum)\b",
+        _normalizar_raio_x(cargo_linha).strip(),
+    ):
+        corpo_cargo = _extrair_corpo_cargo(cargo_texto, cargo_linha, cargo)
+        materias_cargo = _extrair_materias_genericas_verticalizadas(corpo_cargo)
+        if materias_cargo:
+            chaves_gerais = {_normalizar_raio_x(m).strip(" .:-") for m in gerais}
+            for item in materias_cargo:
+                chave = _normalizar_raio_x(item["materia"]).strip(" .:-")
+                if chave not in chaves_gerais:
+                    especificas.append(item["materia"])
+                    chaves_gerais.add(chave)
+        elif _separar_topicos_programaticos(corpo_cargo):
+            especificas.append(f"Conhecimentos Específicos - {cargo_linha}")
+
+    if not gerais and not especificas:
+        return None
+    return {"gerais": gerais, "especificas": especificas, "todas": gerais + especificas}
 
 
 def _conteudo_para_verticalizar(
@@ -2131,36 +2385,46 @@ def _conteudo_para_verticalizar(
     if not materias_especializadas:
         texto_programatico = _extrair_secao_conteudo_programatico(texto)
         if texto_programatico:
-            contexto_geral = _extrair_contexto_geral(texto_programatico)
+            contexto_geral = _extrair_contexto_geral(texto_programatico, cargo)
             conteudo = _extrair_materias_genericas_verticalizadas(
                 contexto_geral,
                 paginas,
             )
+            for item in conteudo:
+                item["grupo"] = "gerais"
             cargo_texto, cargo_encontrado, cargo_linha = _extrair_contexto_cargo(
                 texto_programatico,
                 cargo,
             )
-            if cargo_encontrado:
-                linhas_cargo = cargo_texto.splitlines()
-                indice_cargo = next(
-                    (
-                        indice
-                        for indice, linha in enumerate(linhas_cargo)
-                        if _normalizar_raio_x(linha).strip() == _normalizar_raio_x(cargo_linha).strip()
-                    ),
-                    -1,
+            if cargo_encontrado and not re.match(
+                r"^(?:conhecimentos\s+(?:basicos|gerais)|conteudo\s+comum)\b",
+                _normalizar_raio_x(cargo_linha).strip(),
+            ):
+                corpo_cargo = _extrair_corpo_cargo(cargo_texto, cargo_linha, cargo)
+                materias_cargo = _extrair_materias_genericas_verticalizadas(
+                    corpo_cargo,
+                    paginas,
                 )
-                corpo_cargo = "\n".join(linhas_cargo[indice_cargo + 1:]) if indice_cargo >= 0 else cargo_texto
-                topicos_especificos = _separar_topicos_programaticos(corpo_cargo)
-                if topicos_especificos:
-                    conteudo.append({
-                        "materia": f"Conhecimentos Específicos - {cargo_linha}",
-                        "pagina": _pagina_da_materia(paginas or [], cargo_linha),
-                        "topicos": [
-                            {"texto": topico, "status": "nao_iniciado"}
-                            for topico in topicos_especificos
-                        ],
-                    })
+                if materias_cargo:
+                    chaves_existentes = {_normalizar_raio_x(item["materia"]).strip(" .:-") for item in conteudo}
+                    for materia_cargo in materias_cargo:
+                        chave_cargo = _normalizar_raio_x(materia_cargo["materia"]).strip(" .:-")
+                        if chave_cargo not in chaves_existentes:
+                            materia_cargo["grupo"] = "especificas"
+                            conteudo.append(materia_cargo)
+                            chaves_existentes.add(chave_cargo)
+                else:
+                    topicos_especificos = _separar_topicos_programaticos(corpo_cargo)
+                    if topicos_especificos:
+                        conteudo.append({
+                            "materia": f"Conhecimentos Específicos - {cargo_linha}",
+                            "grupo": "especificas",
+                            "pagina": _pagina_da_materia(paginas or [], cargo_linha),
+                            "topicos": [
+                                {"texto": topico, "status": "nao_iniciado"}
+                                for topico in topicos_especificos
+                            ],
+                        })
             if conteudo:
                 return conteudo
 
@@ -2169,7 +2433,7 @@ def _conteudo_para_verticalizar(
         materias = materias_salvas if isinstance(materias_salvas, dict) else {}
     if not materias.get("gerais") and not materias.get("especificas"):
         cargo_texto, cargo_encontrado, _ = _extrair_contexto_cargo(texto, cargo)
-        contexto_geral = _extrair_contexto_geral(texto)
+        contexto_geral = _extrair_contexto_geral(texto, cargo)
         materias_gerais = _extrair_materias_edital(contexto_geral or texto)["gerais"]
         materias_especificas = _extrair_materias_edital(cargo_texto)["especificas"] if cargo_encontrado else []
         materias = {
@@ -2178,7 +2442,17 @@ def _conteudo_para_verticalizar(
             "todas": materias_gerais + materias_especificas,
         }
 
-    nomes = list(dict.fromkeys(materias.get("gerais", []) + materias.get("especificas", [])))
+    nomes_gerais = list(dict.fromkeys(materias.get("gerais", [])))
+    nomes_especificas = [
+        materia
+        for materia in dict.fromkeys(materias.get("especificas", []))
+        if materia not in nomes_gerais
+    ]
+    grupos_por_nome = {
+        **{_normalizar_raio_x(materia).strip(" .:-"): "gerais" for materia in nomes_gerais},
+        **{_normalizar_raio_x(materia).strip(" .:-"): "especificas" for materia in nomes_especificas},
+    }
+    nomes = nomes_gerais + nomes_especificas
     topicos_por_materia = materias.get("topicos", {})
     if not isinstance(topicos_por_materia, dict) or not topicos_por_materia:
         topicos_por_materia = _extrair_topicos_verticalizados(texto, nomes)
@@ -2199,6 +2473,7 @@ def _conteudo_para_verticalizar(
             pagina = _pagina_da_materia(paginas or [], materia)
         conteudo.append({
             "materia": materia,
+            "grupo": grupos_por_nome.get(_normalizar_raio_x(materia).strip(" .:-")),
             "pagina": pagina,
             "topicos": [
                 {"texto": parte, "status": "nao_iniciado"}
@@ -2210,7 +2485,7 @@ def _conteudo_para_verticalizar(
 
     if not materias_especializadas:
         cargo_texto, cargo_encontrado, cargo_linha = _extrair_contexto_cargo(texto, cargo)
-        contexto_geral = _extrair_contexto_geral(texto)
+        contexto_geral = _extrair_contexto_geral(texto, cargo)
         linhas_gerais = []
         for linha in contexto_geral.splitlines():
             normalizada = _normalizar_raio_x(linha).strip(" .:-")
@@ -2220,7 +2495,13 @@ def _conteudo_para_verticalizar(
             ) or re.match(r"^cargo\s*[:\-]", normalizada):
                 break
             linhas_gerais.append(linha)
-        fontes = ["\n".join(linhas_gerais).strip()]
+        gerais_generico = _extrair_materias_genericas_verticalizadas(
+            "\n".join(linhas_gerais).strip(),
+            paginas,
+        )
+        for item in gerais_generico:
+            item["grupo"] = "gerais"
+        especificas_generico = []
         if cargo_encontrado:
             normalizada_cargo = _normalizar_raio_x(cargo_linha).strip()
             linhas_cargo = cargo_texto.splitlines()
@@ -2234,11 +2515,13 @@ def _conteudo_para_verticalizar(
             )
             if indice_cargo >= 0:
                 cargo_texto = "\n".join(linhas_cargo[indice_cargo + 1:])
-            fontes.append(cargo_texto)
-        conteudo_generico = _extrair_materias_genericas_verticalizadas(
-            "\n".join(fonte for fonte in fontes if fonte),
-            paginas,
-        )
+            especificas_generico = _extrair_materias_genericas_verticalizadas(
+                cargo_texto,
+                paginas,
+            )
+            for item in especificas_generico:
+                item["grupo"] = "especificas"
+        conteudo_generico = gerais_generico + especificas_generico
         if conteudo_generico:
             secoes_genericas = {
                 "conhecimentos gerais",
@@ -2260,6 +2543,8 @@ def _conteudo_para_verticalizar(
                     conteudo.append(materia_nova)
                     por_nome[chave] = materia_nova
                     continue
+                if not existente.get("grupo") and materia_nova.get("grupo"):
+                    existente["grupo"] = materia_nova["grupo"]
                 existentes = {
                     _normalizar_raio_x(topico["texto"])
                     for topico in existente["topicos"]
@@ -2278,10 +2563,14 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
     status_existente = {}
     ids_existentes = {}
     status_por_id = {}
+    grupos_existentes = {}
     for materia_antiga in existente or []:
         if not isinstance(materia_antiga, dict):
             continue
         nome_antigo = _normalizar_raio_x(str(materia_antiga.get("materia") or ""))
+        grupo_antigo = materia_antiga.get("grupo")
+        if grupo_antigo in ("gerais", "especificas"):
+            grupos_existentes[nome_antigo] = grupo_antigo
         for topico_antigo in materia_antiga.get("topicos", []):
             if isinstance(topico_antigo, dict):
                 chave_topico = _normalizar_raio_x(str(topico_antigo.get("texto") or ""))
@@ -2304,6 +2593,12 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
             raise ValueError("A lista contém uma matéria inválida.")
         nome = str(materia.get("materia") or "").strip()
         pagina = materia.get("pagina")
+        grupo_bruto = str(materia.get("grupo") or "").strip().lower()
+        grupo = (
+            grupo_bruto
+            if grupo_bruto in ("gerais", "especificas")
+            else grupos_existentes.get(_normalizar_raio_x(nome))
+        )
         topicos = materia.get("topicos", [])
         if not nome or len(nome) > 180 or not isinstance(topicos, list) or len(topicos) > 500:
             raise ValueError("Confira o nome da matéria e seus tópicos.")
@@ -2345,11 +2640,14 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
             total_topicos += 1
             if total_topicos > 2000:
                 raise ValueError("O edital tem tópicos demais para salvar de uma só vez.")
-        resultado.append({
+        item_resultado = {
             "materia": nome,
             "pagina": str(pagina).strip()[:40] if pagina is not None else None,
             "topicos": topicos_normalizados,
-        })
+        }
+        if grupo in ("gerais", "especificas"):
+            item_resultado["grupo"] = grupo
+        resultado.append(item_resultado)
     return resultado
 
 
@@ -2364,12 +2662,13 @@ def _calcular_percentuais_verticalizados(
 ) -> list[dict]:
     por_materia = {}
     por_topico = {}
+    por_topico_especifico = {}
     for registro in registros:
         questoes = max(0, registro.quantidade_questoes or 0)
         if not questoes:
             continue
         acertos = min(questoes, max(0, registro.total_acertos or 0))
-        materia_key = _normalizar_raio_x(registro.assunto or "")
+        materia_key = _normalizar_raio_x(registro.assunto or "").strip(" .:-")
         if not materia_key:
             continue
         materia_totais = por_materia.setdefault(materia_key, {"questoes": 0, "acertos": 0})
@@ -2384,27 +2683,49 @@ def _calcular_percentuais_verticalizados(
             )
             topico_totais["questoes"] += questoes
             topico_totais["acertos"] += acertos
+            if materia_key == "conhecimentos especificos":
+                espec_totais = por_topico_especifico.setdefault(
+                    topico_id,
+                    {"questoes": 0, "acertos": 0},
+                )
+                espec_totais["questoes"] += questoes
+                espec_totais["acertos"] += acertos
 
     resultado = []
     for materia in conteudo:
-        materia_key = _normalizar_raio_x(materia.get("materia") or "")
-        materia_totais = por_materia.get(materia_key)
-        materia_resultado = dict(materia)
-        materia_resultado["percentual_acertos"] = (
-            min(100, round(materia_totais["acertos"] / materia_totais["questoes"] * 100, 1))
-            if materia_totais and materia_totais["questoes"]
-            else None
+        materia_key = _normalizar_raio_x(materia.get("materia") or "").strip(" .:-")
+        base_materia = por_materia.get(materia_key)
+        materia_questoes = base_materia["questoes"] if base_materia else 0
+        materia_acertos = base_materia["acertos"] if base_materia else 0
+        eh_especifica_detalhada = (
+            materia.get("grupo") == "especificas"
+            and materia_key != "conhecimentos especificos"
         )
+        materia_resultado = dict(materia)
         materia_resultado["topicos"] = []
         for topico in materia.get("topicos", []):
+            topico_id = str(topico.get("id") or "")
             topico_resultado = dict(topico)
-            topico_totais = por_topico.get((materia_key, str(topico.get("id") or "")))
+            direto = por_topico.get((materia_key, topico_id))
+            t_questoes = direto["questoes"] if direto else 0
+            t_acertos = direto["acertos"] if direto else 0
+            if eh_especifica_detalhada and topico_id in por_topico_especifico:
+                extra = por_topico_especifico[topico_id]
+                t_questoes += extra["questoes"]
+                t_acertos += extra["acertos"]
+                materia_questoes += extra["questoes"]
+                materia_acertos += extra["acertos"]
             topico_resultado["percentual_acertos"] = (
-                min(100, round(topico_totais["acertos"] / topico_totais["questoes"] * 100, 1))
-                if topico_totais and topico_totais["questoes"]
+                min(100, round(t_acertos / t_questoes * 100, 1))
+                if t_questoes
                 else None
             )
             materia_resultado["topicos"].append(topico_resultado)
+        materia_resultado["percentual_acertos"] = (
+            min(100, round(materia_acertos / materia_questoes * 100, 1))
+            if materia_questoes
+            else None
+        )
         resultado.append(materia_resultado)
     return resultado
 
@@ -2541,6 +2862,18 @@ async def editar_estudo_concurso(request: Request, concurso_id: int = Form(...),
         return RedirectResponse(url="/estudos/concursos?mensagem=erro", status_code=303)
 
 
+def _aplicar_materias_programaticas_no_raio_x(materias: dict, texto: str, cargo: str) -> None:
+    """Atualiza gerais e específicas a partir do conteúdo programático real do cargo."""
+    materias_programaticas = _extrair_materias_para_raio_x(texto, cargo)
+    if not materias_programaticas:
+        return
+    if materias_programaticas.get("gerais"):
+        materias["gerais"] = materias_programaticas["gerais"]
+    if materias_programaticas.get("especificas"):
+        materias["especificas"] = materias_programaticas["especificas"]
+    materias["todas"] = materias.get("gerais", []) + materias.get("especificas", [])
+
+
 @app.get("/estudos/raio-x", response_class=HTMLResponse)
 async def view_raio_x_banca(request: Request, analise_id: int = None):
     user_id = request.cookies.get("user_id")
@@ -2560,6 +2893,11 @@ async def view_raio_x_banca(request: Request, analise_id: int = None):
             materias_salvas = {"gerais": materias_salvas, "especificas": [], "todas": materias_salvas}
         linha_salva = _normalizar_raio_x(json.loads(analise.analise_json or "{}").get("linha_cargo", ""))
         cargo_salvo = _normalizar_raio_x(analise.cargo or "")
+        _aplicar_materias_programaticas_no_raio_x(
+            materias_salvas,
+            analise.edital_texto or "",
+            analise.cargo or linha_salva,
+        )
         if _eh_edital_ipam_contabilidade(analise.cargo or linha_salva, analise.edital_texto or ""):
             materias_salvas = _materias_analista_contabilidade()
         if ("analista autarquico" in cargo_salvo or "analista autarquico" in linha_salva) and ("informatica" in cargo_salvo or "tecnologia da informacao" in linha_salva):
@@ -2661,7 +2999,7 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
     # Muitos editais colocam Português e Raciocínio Lógico em uma seção comum,
     # fora do bloco do cargo. Complementa somente matérias gerais, sem puxar
     # conhecimentos específicos de outros cargos.
-    materias_gerais_comuns = _extrair_materias_edital(_extrair_contexto_geral(texto))
+    materias_gerais_comuns = _extrair_materias_edital(_extrair_contexto_geral(texto, cargo))
     gerais_permitidas = {"Língua Portuguesa", "Raciocínio Lógico", "Matemática", "Informática", "Atualidades", "Conhecimentos Gerais", "Redação Oficial"}
     for materia in materias_gerais_comuns.get("gerais", []):
         if materia in gerais_permitidas and materia not in materias["gerais"]:
@@ -2673,6 +3011,7 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
     for materia in ("Língua Portuguesa", "Raciocínio Lógico"):
         if materia in materias_gerais_texto and materia not in materias["gerais"]:
             materias["gerais"].append(materia)
+    _aplicar_materias_programaticas_no_raio_x(materias, texto, cargo)
     materias_analista_sistemas = _materias_analista_sistemas_rondonia(cargo, texto)
     if materias_analista_sistemas:
         materias = materias_analista_sistemas
@@ -2733,10 +3072,12 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
         concurso_ativo = get_active_study_contest(session, int(user_id))
         if concurso_detectado and _nome_concurso_e_placeholder(concurso_ativo.nome):
             concurso_ativo.nome = concurso_detectado
+        if cargo.strip() and not (concurso_ativo.cargo or "").strip():
+            concurso_ativo.cargo = cargo.strip()[:180]
         antigas = session.exec(select(EstudoRaioXBanca).where(EstudoRaioXBanca.usuario_id == int(user_id))).all()
         for antiga in antigas:
             session.delete(antiga)
-        item = EstudoRaioXBanca(usuario_id=int(user_id), banca=banca, cargo=cargo.strip() or None, edital_nome=edital.filename, edital_texto=texto[:200000], materias_json=json.dumps(materias, ensure_ascii=False), analise_json=json.dumps(analise, ensure_ascii=False), fontes_json=json.dumps(perfil["fontes"] + [busca_provas], ensure_ascii=False))
+        item = EstudoRaioXBanca(usuario_id=int(user_id), banca=banca, cargo=cargo.strip() or None, edital_nome=edital.filename, edital_texto=texto[:1000000], materias_json=json.dumps(materias, ensure_ascii=False), analise_json=json.dumps(analise, ensure_ascii=False), fontes_json=json.dumps(perfil["fontes"] + [busca_provas], ensure_ascii=False))
         session.add(item)
         session.commit()
         session.refresh(item)
@@ -2760,6 +3101,11 @@ async def aplicar_raio_x_no_quadro(request: Request, analise_id: int = Form(...)
             if not analise or analise.usuario_id != usuario_id:
                 return RedirectResponse(url="/estudos/raio-x?mensagem=erro", status_code=303)
             materias = json.loads(analise.materias_json or "{}")
+            _aplicar_materias_programaticas_no_raio_x(
+                materias,
+                analise.edital_texto or "",
+                analise.cargo or "",
+            )
             gerais = list(materias.get("gerais", []))
             especificas = list(materias.get("especificas", []))
             cargo = _normalizar_raio_x(analise.cargo or "")
@@ -2769,6 +3115,8 @@ async def aplicar_raio_x_no_quadro(request: Request, analise_id: int = Form(...)
             elif "tecnico autarquico" in cargo and "informatica" in cargo:
                 gerais = ["L\u00edngua Portuguesa", "Racioc\u00ednio L\u00f3gico e Matem\u00e1tico", "Inform\u00e1tica B\u00e1sica", "No\u00e7\u00f5es de Administra\u00e7\u00e3o P\u00fablica, Atendimento e \u00c9tica", "No\u00e7\u00f5es de Legisla\u00e7\u00e3o Institucional, Previdenci\u00e1ria e de Assist\u00eancia \u00e0 Sa\u00fade"]
                 especificas = ["Conhecimentos Espec\u00edficos de Inform\u00e1tica"]
+            if len(especificas) > 1:
+                especificas = ["Conhecimentos Específicos"]
             materias_finais = []
             for materia in especificas + gerais:
                 chave = _normalizar_raio_x(materia)
@@ -2785,6 +3133,9 @@ async def aplicar_raio_x_no_quadro(request: Request, analise_id: int = Form(...)
             for indice, (dia, horario) in enumerate(((dia, horario) for dia in dias for horario in horarios)):
                 materia = ciclo[indice % len(ciclo)]
                 session.add(EstudoPlano(usuario_id=usuario_id, concurso_id=concurso.id, semana_inicio=semana_inicio, materia=materia, dias_semana=dia, dia_semana=dia, slot=indice % 2, horario_inicio=horario[0], horario_fim=horario[1], meta_questoes=0))
+            concurso.ciclo_materias = json.dumps(materias_finais, ensure_ascii=False)
+            concurso.ciclo_index = 0
+            session.add(concurso)
             session.commit()
         return RedirectResponse(url=f"/estudos?success=raio_x&semana={semana_inicio}#quadro", status_code=303)
     except (ValueError, TypeError, json.JSONDecodeError):
@@ -2804,6 +3155,62 @@ async def excluir_raio_x_banca(request: Request):
     return RedirectResponse(url="/estudos/raio-x", status_code=303)
 
 
+def _atribuir_grupos_verticalizados(
+    conteudo: list[dict],
+    analise_disponivel: EstudoRaioXBanca | None = None,
+) -> list[dict]:
+    """Preenche grupo ('gerais' ou 'especificas') em registros antigos quando possível."""
+    chaves_gerais = set()
+    chaves_especificas = set()
+    if analise_disponivel:
+        try:
+            materias_salvas = json.loads(analise_disponivel.materias_json or "{}")
+            if not isinstance(materias_salvas, dict):
+                materias_salvas = {}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            materias_salvas = {}
+        texto_analise = analise_disponivel.edital_texto or ""
+        cargo_analise = analise_disponivel.cargo or ""
+        _aplicar_materias_programaticas_no_raio_x(materias_salvas, texto_analise, cargo_analise)
+        materias_rondonia = _materias_analista_sistemas_rondonia(cargo_analise, texto_analise)
+        if materias_rondonia:
+            materias_salvas = materias_rondonia
+        if "ipam" in _normalizar_raio_x(texto_analise):
+            materias_ipam = _materias_ipam_por_cargo(cargo_analise)
+            if materias_ipam:
+                materias_salvas = materias_ipam
+        chaves_gerais = {
+            _normalizar_raio_x(item).strip(" .:-")
+            for item in materias_salvas.get("gerais", [])
+        }
+        chaves_especificas = {
+            _normalizar_raio_x(item).strip(" .:-")
+            for item in materias_salvas.get("especificas", [])
+        }
+
+    indice_especifico = next(
+        (
+            indice
+            for indice, materia in enumerate(conteudo)
+            if _normalizar_raio_x(materia.get("materia") or "").strip(" .:-").startswith("conhecimentos especificos")
+        ),
+        None,
+    )
+    resultado = []
+    for indice, materia in enumerate(conteudo):
+        item = dict(materia)
+        if item.get("grupo") not in ("gerais", "especificas"):
+            chave = _normalizar_raio_x(item.get("materia") or "").strip(" .:-")
+            if chave in chaves_especificas or chave.startswith("conhecimentos especificos"):
+                item["grupo"] = "especificas"
+            elif chave in chaves_gerais:
+                item["grupo"] = "gerais"
+            elif not chaves_gerais and not chaves_especificas and indice_especifico is not None:
+                item["grupo"] = "gerais" if indice < indice_especifico else "especificas"
+        resultado.append(item)
+    return resultado
+
+
 def _renderizar_edital_verticalizado(
     request: Request,
     concurso: EstudoConcurso,
@@ -2818,9 +3225,10 @@ def _renderizar_edital_verticalizado(
     filtro_status = request.query_params.get("status", "todos")
     if filtro_status not in ("todos",) + _ESTUDO_EDITAL_STATUS:
         filtro_status = "todos"
+    conteudo_agrupado = _atribuir_grupos_verticalizados(conteudo, analise_disponivel)
     contagem = {status: 0 for status in _ESTUDO_EDITAL_STATUS}
     total_topicos = 0
-    for materia in conteudo:
+    for materia in conteudo_agrupado:
         for topico in materia.get("topicos", []):
             status = topico.get("status", "nao_iniciado")
             if status not in contagem:
@@ -2829,7 +3237,7 @@ def _renderizar_edital_verticalizado(
             total_topicos += 1
     concluidos = contagem["concluido"]
     conteudo_com_percentuais = _calcular_percentuais_verticalizados(
-        conteudo,
+        conteudo_agrupado,
         registros_questoes or [],
     )
     return templates.TemplateResponse(
@@ -2887,7 +3295,7 @@ async def view_edital_verticalizado(request: Request):
             .where(EstudoRaioXBanca.usuario_id == usuario_id)
             .order_by(desc(EstudoRaioXBanca.criado_em))
         ).first()
-        if not concurso.cargo or not analise or _normalizar_raio_x(analise.cargo or "") != _normalizar_raio_x(concurso.cargo):
+        if not analise or (concurso.cargo and _normalizar_raio_x(analise.cargo or "") != _normalizar_raio_x(concurso.cargo)):
             analise = None
 
     conteudo = []
@@ -2926,8 +3334,18 @@ async def importar_raio_x_verticalizado(request: Request, analise_id: int = Form
         analise = session.get(EstudoRaioXBanca, analise_id)
         if not analise or analise.usuario_id != usuario_id:
             return RedirectResponse(url="/estudos/edital-verticalizado?erro=analise", status_code=303)
-        if not concurso.cargo or _normalizar_raio_x(analise.cargo or "") != _normalizar_raio_x(concurso.cargo):
+        cargo_efetivo = (analise.cargo or concurso.cargo or "").strip()
+        if not cargo_efetivo or (
+            concurso.cargo
+            and analise.cargo
+            and _normalizar_raio_x(analise.cargo) != _normalizar_raio_x(concurso.cargo)
+        ):
             return RedirectResponse(url="/estudos/edital-verticalizado?erro=cargo", status_code=303)
+        if not (concurso.cargo or "").strip():
+            concurso.cargo = cargo_efetivo[:180]
+            session.add(concurso)
+            session.commit()
+            session.refresh(concurso)
         registro = session.exec(
             select(EstudoEditalVerticalizado).where(
                 EstudoEditalVerticalizado.usuario_id == usuario_id,
@@ -2945,7 +3363,7 @@ async def importar_raio_x_verticalizado(request: Request, analise_id: int = Form
             ) if registro else []
             conteudo = _conteudo_para_verticalizar(
                 analise.edital_texto or "",
-                analise.cargo or concurso.cargo or "",
+                cargo_efetivo,
                 materias_salvas=materias_salvas if isinstance(materias_salvas, dict) else None,
             )
             preview = _normalizar_conteudo_verticalizado(conteudo, existente)
@@ -2981,6 +3399,14 @@ async def importar_edital_verticalizado(
 
     with Session(engine) as session:
         concurso = get_active_study_contest(session, usuario_id)
+        cargo_resolvido = cargo.strip() or (concurso.cargo or "").strip()
+        if not cargo_resolvido:
+            return RedirectResponse(url="/estudos/edital-verticalizado?erro=cargo", status_code=303)
+        if not (concurso.cargo or "").strip():
+            concurso.cargo = cargo_resolvido[:180]
+            session.add(concurso)
+            session.commit()
+            session.refresh(concurso)
         registro = session.exec(
             select(EstudoEditalVerticalizado).where(
                 EstudoEditalVerticalizado.usuario_id == usuario_id,
@@ -2995,9 +3421,7 @@ async def importar_edital_verticalizado(
                 logger.exception("Conteúdo verticalizado inválido para o concurso %s", registro.concurso_id)
                 return RedirectResponse(url="/estudos/edital-verticalizado?erro=conteudo_salvo", status_code=303)
 
-    cargo = cargo.strip() or (concurso.cargo or "").strip()
-    if not cargo:
-        return RedirectResponse(url="/estudos/edital-verticalizado?erro=cargo", status_code=303)
+    cargo = cargo_resolvido
     if not edital.filename or not edital.filename.lower().endswith(".pdf"):
         return RedirectResponse(url="/estudos/edital-verticalizado?erro=pdf", status_code=303)
     conteudo_binario = await edital.read(15 * 1024 * 1024 + 1)
@@ -3556,6 +3980,21 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
                 conteudo_edital_registro = _normalizar_conteudo_verticalizado(
                     json.loads(registro_edital_ativo.conteudo_json or "[]")
                 )
+                analise_edital = session.exec(
+                    select(EstudoRaioXBanca)
+                    .where(EstudoRaioXBanca.usuario_id == usuario_id)
+                    .order_by(desc(EstudoRaioXBanca.criado_em))
+                ).first()
+                if (
+                    not concurso_ativo.cargo
+                    or not analise_edital
+                    or _normalizar_raio_x(analise_edital.cargo or "") != _normalizar_raio_x(concurso_ativo.cargo)
+                ):
+                    analise_edital = None
+                conteudo_edital_registro = _atribuir_grupos_verticalizados(
+                    conteudo_edital_registro,
+                    analise_edital,
+                )
             except (TypeError, ValueError, json.JSONDecodeError):
                 logger.exception(
                     "Conteúdo verticalizado inválido ao carregar os tópicos para registro (%s)",
@@ -3839,14 +4278,23 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
     for chave, materia_edital in topicos_edital_por_chave.items():
         materias_registro_por_chave.setdefault(chave, materia_edital["materia"])
     materias_registro = sorted(materias_registro_por_chave.values(), key=str.casefold)
+    topicos_especificos_consolidados = [
+        {"id": topico["id"], "texto": f"{materia['materia']} — {topico['texto']}"}
+        for materia in conteudo_edital_registro
+        if materia.get("grupo") == "especificas"
+        for topico in materia["topicos"]
+    ]
     topicos_por_materia = {}
     for materia_registro in materias_registro:
-        materia_edital = topicos_edital_por_chave.get(normalizar_chave_materia(materia_registro))
+        chave_registro = normalizar_chave_materia(materia_registro)
+        materia_edital = topicos_edital_por_chave.get(chave_registro)
         if materia_edital:
             topicos_por_materia[materia_registro] = [
                 {"id": topico["id"], "texto": topico["texto"]}
                 for topico in materia_edital["topicos"]
             ]
+        elif chave_registro == "conhecimentos especificos" and topicos_especificos_consolidados:
+            topicos_por_materia[materia_registro] = topicos_especificos_consolidados
 
     # O ciclo deve considerar todas as matérias cadastradas no quadro ativo,
     # inclusive as que ainda não receberam horário em uma célula específica.
@@ -4519,14 +4967,33 @@ async def save_estudos(
                     conteudo_verticalizado = _normalizar_conteudo_verticalizado(
                         json.loads(edital_verticalizado.conteudo_json or "[]")
                     )
+                    analise_edital = session.exec(
+                        select(EstudoRaioXBanca)
+                        .where(EstudoRaioXBanca.usuario_id == int(user_id))
+                        .order_by(desc(EstudoRaioXBanca.criado_em))
+                    ).first()
+                    if (
+                        not concurso_ativo.cargo
+                        or not analise_edital
+                        or _normalizar_raio_x(analise_edital.cargo or "") != _normalizar_raio_x(concurso_ativo.cargo)
+                    ):
+                        analise_edital = None
+                    conteudo_verticalizado = _atribuir_grupos_verticalizados(
+                        conteudo_verticalizado,
+                        analise_edital,
+                    )
                 except (TypeError, ValueError, json.JSONDecodeError):
                     logger.exception(
                         "Não foi possível validar o tópico do registro de estudos para o concurso %s",
                         concurso_ativo.id,
                     )
                     return RedirectResponse(url="/estudos?success=erro_topico#registro", status_code=303)
+                assunto_chave = _normalizar_raio_x(assunto_limpo).strip(" .:-")
                 topico_valido = any(
-                    _normalizar_raio_x(materia["materia"]) == _normalizar_raio_x(assunto_limpo)
+                    (
+                        _normalizar_raio_x(materia["materia"]) == _normalizar_raio_x(assunto_limpo)
+                        or (assunto_chave == "conhecimentos especificos" and materia.get("grupo") == "especificas")
+                    )
                     and any(topico["id"] == topico_id_limpo for topico in materia["topicos"])
                     for materia in conteudo_verticalizado
                 )
