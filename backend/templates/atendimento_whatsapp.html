@@ -145,12 +145,13 @@
         object-fit: contain;
     }
     .media-video-trigger:hover video { filter: brightness(1.08); }
-    .wa-document-card { box-sizing: border-box; display: flex; align-items: center; gap: .7rem; width: min(100%, 340px); min-width: 0; padding: .55rem; border-radius: .7rem; background: rgba(255,255,255,.94); color: #17212b; text-decoration: none; transition: background .15s ease; }
+    .wa-document-card { box-sizing: border-box; display: flex; align-items: center; gap: .7rem; width: min(100%, 340px); min-width: 0; padding: .55rem; border: 0; border-radius: .7rem; background: rgba(255,255,255,.94); color: #17212b; font: inherit; text-align: left; text-decoration: none; cursor: pointer; transition: background .15s ease; }
     .wa-document-card:hover { background: #fff; }
     .wa-document-icon { display: flex; flex: 0 0 2.5rem; height: 2.9rem; align-items: center; justify-content: center; border-radius: .4rem; background: #dc3545; color: #fff; font-size: .58rem; font-weight: 900; }
     .wa-document-details { display: block; min-width: 0; flex: 1; overflow: hidden; }
     .wa-document-name { display: block; max-width: 100%; overflow: hidden; color: #18212a; font-size: .82rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
     .wa-document-meta { display: block; margin-top: .18rem; color: #64748b; font-size: .68rem; }
+    .wa-document-download { flex: 0 0 auto; color: #475569; font-size: .68rem; font-weight: 800; }
     .media-album {
         position: relative;
         display: grid;
@@ -199,7 +200,8 @@
     .media-album > .message-row .message-sender-label,
     .media-album > .message-row .media-type-label,
     .media-album > .message-row .bubble-meta,
-    .media-album > .message-row .reply-action { display: none !important; }
+    .media-album > .message-row .reply-action,
+    .media-album > .message-row .download-media-action { display: none !important; }
     .media-album .message-content,
     .media-album .media-image-trigger { display: block; width: 100%; height: auto; min-height: 0; max-width: none; }
     .media-album .media-image-trigger { position: relative; overflow: hidden; cursor: zoom-in; border-radius: inherit; }
@@ -3529,7 +3531,7 @@
             if (media.url && m.id) {
                 media.url += `${media.url.includes('?') ? '&' : '?'}v=${encodeURIComponent(m.id)}`;
             }
-            const caption = media.caption ? `<div class="mt-2 text-sm">${media.caption}</div>` : '';
+            const caption = media.caption ? `<div class="mt-2 text-sm">${escapeHtml(media.caption)}</div>` : '';
             const direction = m.is_me ? 'enviado' : 'recebido';
             const directionF = m.is_me ? 'enviada' : 'recebida';
             if (media.url && String(media.url).includes('/uploads/whatsapp_media/')) {
@@ -3554,9 +3556,9 @@
                 const extension = fileName.includes('.') ? fileName.split('.').pop() : '';
                 const fileType = String(extension || media.mime?.split('/').pop() || 'ARQUIVO').toUpperCase().slice(0, 4);
                 const fileMeta = [fileType, formatMediaFileSize(media.size)].filter(Boolean).join(' · ');
-                const documentCard = `<span class="wa-document-icon">${escapeHtml(fileType)}</span><span class="wa-document-details"><span class="wa-document-name">${escapeHtml(fileName)}</span><span class="wa-document-meta">${escapeHtml(fileMeta)}</span></span>`;
+                const documentCard = `<span class="wa-document-icon">${escapeHtml(fileType)}</span><span class="wa-document-details"><span class="wa-document-name">${escapeHtml(fileName)}</span><span class="wa-document-meta">${escapeHtml(fileMeta)}</span></span>${media.url ? '<span class="wa-document-download">↓ Baixar</span>' : ''}`;
                 formattedMsg = media.url
-                    ? `<a href="${escapeHtml(media.url)}" target="_blank" rel="noopener" class="wa-document-card" title="Abrir ${escapeHtml(fileName)}">${documentCard}</a>${caption}`
+                    ? `<button type="button" class="wa-document-card" data-media-url="${escapeHtml(media.url)}" data-media-filename="${escapeHtml(fileName)}" aria-label="Baixar ${escapeHtml(fileName)}">${documentCard}</button>${caption}`
                     : `<div class="wa-document-card">${documentCard}</div>${caption}`;
             }
         }
@@ -3652,7 +3654,7 @@
             <div class="flex items-end justify-between gap-4 mt-1">
                 <div class="flex items-center gap-2">
                     ${replyAction}
-                    ${media?.url ? `<button type="button" onclick="downloadMediaUrl('${escapeHtml(media.url)}', '${escapeHtml(media.filename || 'foto.jpg')}')" class="text-[10px] font-bold text-slate-400 hover:text-emerald-300 flex items-center gap-1" title="Baixar foto"><svg class="w-3 h-3 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>Baixar</button>` : ''}
+                    ${media?.url && media.type !== 'document' ? `<button type="button" class="download-media-action text-[10px] font-bold text-slate-400 hover:text-emerald-300 flex items-center gap-1"><svg class="w-3 h-3 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0-4-4m4 4V4"/></svg>Baixar ${({image: 'imagem', video: 'vídeo', gif: 'GIF', audio: 'áudio', sticker: 'figurinha'})[media.type] || 'arquivo'}</button>` : ''}
                 </div>
                 <div class="bubble-meta ml-auto shrink-0">
                     <span>${timeStr}</span>
@@ -3660,6 +3662,19 @@
                 </div>
             </div>
         `;
+
+        const documentDownload = bubble.querySelector('.wa-document-card[data-media-url]');
+        if (documentDownload) {
+            documentDownload.addEventListener('click', () => {
+                downloadMediaUrl(documentDownload.dataset.mediaUrl, documentDownload.dataset.mediaFilename || 'Documento');
+            });
+        }
+        const mediaDownload = bubble.querySelector('.download-media-action');
+        if (mediaDownload) {
+            const fallbackFilename = ({image: 'imagem.jpg', video: 'video.mp4', gif: 'animacao.gif', audio: 'audio.ogg', sticker: 'figurinha.webp'})[media.type] || 'arquivo';
+            const filename = media.filename || media.url.split('/').pop().split('?')[0] || fallbackFilename;
+            mediaDownload.addEventListener('click', () => downloadMediaUrl(media.url, filename));
+        }
         
         const optionsButton = bubble.querySelector('.message-actions > button');
         if (optionsButton) {
