@@ -11,7 +11,8 @@ services:
       - db_data:/var/lib/postgresql/data
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
-      - "5432:5432"
+      # Banco acessível somente localmente; os containers usam a rede interna Docker.
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U root -d sistema_impressao"]
       interval: 5s
@@ -24,7 +25,8 @@ services:
     image: evoapicloud/evolution-api:v2.3.7
     restart: unless-stopped
     ports:
-      - "8081:8080"
+      # Evolution API acessível somente localmente; o backend usa evolution-api:8080.
+      - "127.0.0.1:8081:8080"
     environment:
       - SERVER_URL=http://evolution-api:8080
       - AUTHENTICATION_API_KEY=${EVOLUTION_API_KEY:?Defina EVOLUTION_API_KEY no arquivo .env}
@@ -56,6 +58,8 @@ services:
     build: ./backend
     restart: unless-stopped
     ports:
+      # Mantido para os agentes locais e o Tauri; o acesso público oficial
+      # continua passando pelo Caddy/túnel.
       - "3001:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=5)"]

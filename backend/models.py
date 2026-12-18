@@ -332,6 +332,7 @@ class EstudoRaioXBanca(SQLModel, table=True):
     __tablename__ = "estudos_raio_x_bancas"
     id: Optional[int] = Field(default=None, primary_key=True)
     usuario_id: Optional[int] = Field(default=None, foreign_key="usuarios.id", index=True)
+    concurso_id: Optional[int] = Field(default=None, foreign_key="estudos_concursos.id", index=True)
     banca: str = Field(index=True)
     cargo: Optional[str] = None
     edital_nome: Optional[str] = None

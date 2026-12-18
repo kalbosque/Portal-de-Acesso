@@ -1,3 +1,23 @@
 :80 {
+    @scanner_paths {
+        path /\.env /\.git/* /wp-admin* /wp-login.php /phpmyadmin* /server-status /actuator* /cgi-bin/* /vendor/phpunit/*
+    }
+    respond @scanner_paths 404
+
+    header {
+        -Server
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), geolocation=(), payment=()"
+    }
+
+    log {
+        output file /data/access.log {
+            roll_size 20MiB
+            roll_keep 5
+        }
+        format json
+    }
+
     reverse_proxy web:8000
 }

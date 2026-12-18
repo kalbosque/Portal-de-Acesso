@@ -32,6 +32,7 @@ docker_status.txt
 db_tables.txt
 web_log.txt
 monitor_log.txt
+monitor_sistema_estado.json
 monitor_usuarios_log.txt
 deploy_log.txt
 agent_out.txt

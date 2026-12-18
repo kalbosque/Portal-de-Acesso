@@ -277,6 +277,20 @@ def ensure_schema_compatibility():
         "ALTER TABLE estudos_concursos ADD COLUMN IF NOT EXISTS modo_quadro VARCHAR(20) DEFAULT 'semanal'",
         "ALTER TABLE estudos_sessoes ADD COLUMN IF NOT EXISTS concurso_id INTEGER REFERENCES estudos_concursos(id)",
         "ALTER TABLE estudos_planos ADD COLUMN IF NOT EXISTS concurso_id INTEGER REFERENCES estudos_concursos(id)",
+        "ALTER TABLE estudos_raio_x_bancas ADD COLUMN IF NOT EXISTS concurso_id INTEGER REFERENCES estudos_concursos(id)",
+        "CREATE INDEX IF NOT EXISTS ix_estudos_raio_x_bancas_usuario_concurso ON estudos_raio_x_bancas (usuario_id, concurso_id, criado_em DESC)",
+        """UPDATE estudos_raio_x_bancas AS raio
+           SET concurso_id = concurso.id
+           FROM estudos_concursos AS concurso
+           WHERE raio.concurso_id IS NULL
+             AND raio.usuario_id = concurso.usuario_id
+             AND lower(trim(coalesce(raio.cargo, ''))) = lower(trim(coalesce(concurso.cargo, '')))
+             AND (
+                 SELECT count(*)
+                 FROM estudos_concursos AS outro
+                 WHERE outro.usuario_id = raio.usuario_id
+                   AND lower(trim(coalesce(outro.cargo, ''))) = lower(trim(coalesce(raio.cargo, '')))
+             ) = 1""",
         "CREATE INDEX IF NOT EXISTS ix_estudos_sessoes_usuario_data ON estudos_sessoes (usuario_id, data_estudo DESC, criado_em DESC)",
         "CREATE INDEX IF NOT EXISTS ix_estudos_planos_usuario_semana ON estudos_planos (usuario_id, semana_inicio, materia)",
         """CREATE TABLE IF NOT EXISTS estudos_cadastros_confirmacao (
@@ -2365,13 +2379,69 @@ def _extrair_corpo_cargo(cargo_texto: str, cargo_linha: str, cargo: str) -> str:
     return "\n".join(linhas_cargo[indice_cargo + 1:]) if indice_cargo >= 0 else cargo_texto
 
 
+def _extrair_disciplinas_programaticas(texto: str) -> list[str]:
+    """Extrai somente os nomes das disciplinas em linhas no formato Nome: conteúdo."""
+    disciplinas = []
+    ignorar = ("observacao", "observacoes", "consulte", "nota", "exemplo")
+    for linha in (texto or "").splitlines():
+        linha = re.sub(r"\s+", " ", linha).strip(" .:-")
+        match = re.match(r"^([A-ZÀ-Ý][^:]{2,120}):\s*", linha)
+        if not match:
+            continue
+        nome = match.group(1).strip(" .:-")
+        nome_normalizado = _normalizar_raio_x(nome)
+        if (
+            len(nome.split()) < 1
+            or nome_normalizado.startswith(ignorar)
+            or re.match(r"^(modulo|anexo|cargo|prova|conhecimentos)\b", nome_normalizado)
+        ):
+            continue
+        if nome not in disciplinas:
+            disciplinas.append(nome)
+    return disciplinas
+
+
 def _extrair_materias_para_raio_x(texto: str, cargo: str) -> dict | None:
     texto_programatico = _extrair_secao_conteudo_programatico(texto)
     if not texto_programatico:
         return None
+    cargo_normalizado = _normalizar_raio_x(cargo)
+    texto_normalizado = _normalizar_raio_x(texto_programatico)
+    if "receita federal" in cargo_normalizado and "receita federal" in texto_normalizado:
+        gerais_receita = [
+            "Língua Portuguesa",
+            "Língua Inglesa",
+            "Raciocínio Lógico-Matemático e Estatística",
+        ]
+        especificas_receita = [
+            "Direito Constitucional",
+            "Direito Administrativo",
+            "Economia e Finanças Públicas",
+            "Administração Geral e Pública",
+            "Fluência em Dados",
+            "Contabilidade Geral e Avançada",
+            "Auditoria",
+            "Direito Tributário",
+            "Direito Previdenciário",
+            "Legislação Tributária",
+            "Comércio Internacional",
+            "Legislação Aduaneira",
+        ]
+        encontradas = [
+            materia
+            for materia in gerais_receita + especificas_receita
+            if _normalizar_raio_x(materia) in texto_normalizado
+        ]
+        if len(encontradas) >= 3:
+            return {
+                "gerais": [materia for materia in gerais_receita if materia in encontradas],
+                "especificas": [materia for materia in especificas_receita if materia in encontradas],
+                "todas": encontradas,
+            }
     contexto_geral = _extrair_contexto_geral(texto_programatico, cargo)
     materias_gerais = _extrair_materias_genericas_verticalizadas(contexto_geral)
-    gerais = [item["materia"] for item in materias_gerais]
+    rotulos_gerais = _extrair_disciplinas_programaticas(contexto_geral)
+    gerais = rotulos_gerais if 0 < len(rotulos_gerais) <= 20 else [item["materia"] for item in materias_gerais]
 
     especificas = []
     cargo_texto, cargo_encontrado, cargo_linha = _extrair_contexto_cargo(texto_programatico, cargo)
@@ -2381,12 +2451,14 @@ def _extrair_materias_para_raio_x(texto: str, cargo: str) -> dict | None:
     ):
         corpo_cargo = _extrair_corpo_cargo(cargo_texto, cargo_linha, cargo)
         materias_cargo = _extrair_materias_genericas_verticalizadas(corpo_cargo)
-        if materias_cargo:
+        rotulos_cargo = _extrair_disciplinas_programaticas(corpo_cargo)
+        nomes_cargo = rotulos_cargo if 0 < len(rotulos_cargo) <= 20 else [item["materia"] for item in materias_cargo]
+        if nomes_cargo:
             chaves_gerais = {_normalizar_raio_x(m).strip(" .:-") for m in gerais}
-            for item in materias_cargo:
-                chave = _normalizar_raio_x(item["materia"]).strip(" .:-")
+            for nome_materia in nomes_cargo:
+                chave = _normalizar_raio_x(nome_materia).strip(" .:-")
                 if chave not in chaves_gerais:
-                    especificas.append(item["materia"])
+                    especificas.append(nome_materia)
                     chaves_gerais.add(chave)
         elif _separar_topicos_programaticos(corpo_cargo):
             especificas.append(f"Conhecimentos Específicos - {cargo_linha}")
@@ -2621,7 +2693,10 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
             else grupos_existentes.get(_normalizar_raio_x(nome))
         )
         topicos = materia.get("topicos", [])
-        if not nome or len(nome) > 180 or not isinstance(topicos, list) or len(topicos) > 500:
+        # Alguns editais extensos concentram centenas de itens em uma mesma
+        # matéria. O limite real continua sendo o total do edital (2.000
+        # tópicos), não um limite menor por matéria.
+        if not nome or len(nome) > 180 or not isinstance(topicos, list) or len(topicos) > 2000:
             raise ValueError("Confira o nome da matéria e seus tópicos.")
         total_caracteres += len(nome)
         topicos_normalizados = []
@@ -2631,34 +2706,40 @@ def _normalizar_conteudo_verticalizado(conteudo: list, existente: list | None = 
             texto_topico = str(texto_original or "").strip()
             if not texto_topico:
                 continue
-            if len(texto_topico) > 2000:
-                raise ValueError("Cada tópico deve ter no máximo 2.000 caracteres.")
-            total_caracteres += len(texto_topico)
-            if total_caracteres > 900000:
-                raise ValueError("O conteúdo do edital é grande demais para salvar.")
-            chave = _normalizar_raio_x(texto_topico)
-            if chave in vistos:
-                continue
-            vistos.add(chave)
+            # Alguns PDFs colocam todo o programa de uma matéria em uma única
+            # linha. Divide automaticamente para não rejeitar a prévia gerada.
+            partes_topico = _dividir_topico_verticalizado(texto_topico)
             status_enviado = topico.get("status") if isinstance(topico, dict) else None
             id_enviado = str(topico.get("id") or "").strip().lower() if isinstance(topico, dict) else ""
-            id_topico = (
-                id_enviado
-                if re.fullmatch(r"[0-9a-f]{32}", id_enviado)
-                else ids_existentes.get(
-                    (_normalizar_raio_x(nome), chave),
-                    _id_topico_verticalizado(nome, texto_topico),
+            for indice_parte, parte in enumerate(partes_topico):
+                texto_topico = parte.strip()
+                if not texto_topico:
+                    continue
+                total_caracteres += len(texto_topico)
+                if total_caracteres > 900000:
+                    raise ValueError("O conteúdo do edital é grande demais para salvar.")
+                chave = _normalizar_raio_x(texto_topico)
+                if chave in vistos:
+                    continue
+                vistos.add(chave)
+                id_original = id_enviado if indice_parte == 0 else ""
+                id_topico = (
+                    id_original
+                    if re.fullmatch(r"[0-9a-f]{32}", id_original)
+                    else ids_existentes.get(
+                        (_normalizar_raio_x(nome), chave),
+                        _id_topico_verticalizado(nome, texto_topico),
+                    )
                 )
-            )
-            if id_topico in ids_usados:
-                id_topico = _id_topico_verticalizado(nome, texto_topico)
-            ids_usados.add(id_topico)
-            status = status_por_id.get(id_topico) or status_existente.get(
-                (_normalizar_raio_x(nome), chave),
-                status_enviado if status_enviado in _ESTUDO_EDITAL_STATUS else "nao_iniciado",
-            )
-            topicos_normalizados.append({"id": id_topico, "texto": texto_topico, "status": status})
-            total_topicos += 1
+                if id_topico in ids_usados:
+                    id_topico = _id_topico_verticalizado(nome, texto_topico)
+                ids_usados.add(id_topico)
+                status = status_por_id.get(id_topico) or status_existente.get(
+                    (_normalizar_raio_x(nome), chave),
+                    status_enviado if status_enviado in _ESTUDO_EDITAL_STATUS else "nao_iniciado",
+                )
+                topicos_normalizados.append({"id": id_topico, "texto": texto_topico, "status": status})
+            total_topicos = sum(len(item.get("topicos", [])) for item in resultado) + len(topicos_normalizados)
             if total_topicos > 2000:
                 raise ValueError("O edital tem tópicos demais para salvar de uma só vez.")
         item_resultado = {
@@ -2883,16 +2964,120 @@ async def editar_estudo_concurso(request: Request, concurso_id: int = Form(...),
         return RedirectResponse(url="/estudos/concursos?mensagem=erro", status_code=303)
 
 
+def _rotulo_especifico_raio_x(cargo: str) -> str:
+    cargo_limpo = str(cargo or "").strip()
+    match = re.search(r"especialidade\s+(.+?)(?:,|$)", cargo_limpo, flags=re.IGNORECASE)
+    if match:
+        especialidade = match.group(1).strip(" .:-")
+        if especialidade:
+            return f"Conhecimentos Específicos - {especialidade}"
+    cargo_normalizado = _normalizar_raio_x(cargo_limpo)
+    if "tecnologia da informacao" in cargo_normalizado or re.search(r"\bti\b", cargo_normalizado):
+        return "Conhecimentos Específicos - Tecnologia da Informação"
+    if "analista de sistemas" in cargo_normalizado:
+        return "Conhecimentos Específicos - Analista de Sistemas"
+    return "Conhecimentos Específicos"
+
+
 def _aplicar_materias_programaticas_no_raio_x(materias: dict, texto: str, cargo: str) -> None:
+    # A Receita Federal tem módulos e cabeçalhos próprios; usa o extrator específico.
+    if "receita federal" in _normalizar_raio_x(cargo):
+        materias_receita = _extrair_materias_para_raio_x(texto, cargo)
+        if materias_receita:
+            materias["gerais"] = list(dict.fromkeys(materias_receita.get("gerais", [])))
+            materias["especificas"] = [_rotulo_especifico_raio_x(cargo)] if materias_receita.get("especificas") else []
+            materias["todas"] = materias["gerais"] + materias["especificas"]
+            return
+    # Reutiliza a separação do verticalizado para não exibir tópicos como matérias.
+    try:
+        conteudo_verticalizado = _conteudo_para_verticalizar(
+            texto or "", cargo or "", materias_salvas=materias if isinstance(materias, dict) else None
+        )
+    except (TypeError, ValueError, AttributeError):
+        conteudo_verticalizado = []
+    if conteudo_verticalizado:
+        gerais = [item.get("materia") for item in conteudo_verticalizado if item.get("grupo") == "gerais" and item.get("materia")]
+        especificas = [item.get("materia") for item in conteudo_verticalizado if item.get("grupo") == "especificas" and item.get("materia")]
+        if gerais or especificas:
+            # Em editais por especialidade, vários títulos internos do
+            # programa são conteúdos da mesma disciplina específica.
+            cargo_normalizado = _normalizar_raio_x(cargo)
+            if especificas:
+                especificas = [_rotulo_especifico_raio_x(cargo)]
+            materias["gerais"] = list(dict.fromkeys(gerais))
+            materias["especificas"] = list(dict.fromkeys(especificas))
+            materias["todas"] = materias["gerais"] + materias["especificas"]
+            return
     """Atualiza gerais e específicas a partir do conteúdo programático real do cargo."""
     materias_programaticas = _extrair_materias_para_raio_x(texto, cargo)
     if not materias_programaticas:
         return
-    if materias_programaticas.get("gerais"):
-        materias["gerais"] = materias_programaticas["gerais"]
-    if materias_programaticas.get("especificas"):
-        materias["especificas"] = materias_programaticas["especificas"]
+    # O Raio-X mostra somente disciplinas. Descarta rótulos que são claramente
+    # trechos de conteúdo programático capturados por PDFs fora do padrão.
+    def somente_disciplinas(itens):
+        resultado = []
+        for item in itens or []:
+            nome = str(item or "").strip()
+            normalizado = _normalizar_raio_x(nome)
+            if (
+                not nome
+                or len(nome) > 120
+                or ":" in nome
+                or ";" in nome
+                or any(char.isdigit() for char in nome)
+                or "." in nome
+                or normalizado.startswith(("modulo ", "anexo ", "observacao", "consulte "))
+            ):
+                continue
+            if nome not in resultado:
+                resultado.append(nome)
+        return resultado
+    gerais_filtradas = somente_disciplinas(materias_programaticas.get("gerais"))
+    especificas_filtradas = somente_disciplinas(materias_programaticas.get("especificas"))
+    if gerais_filtradas:
+        materias["gerais"] = gerais_filtradas
+    if especificas_filtradas:
+        materias["especificas"] = [_rotulo_especifico_raio_x(cargo)]
     materias["todas"] = materias.get("gerais", []) + materias.get("especificas", [])
+
+
+def _extrair_texto_edital_pdf(conteudo: bytes) -> tuple[str, list[str]]:
+    """Extrai texto selecionável e usa OCR somente para PDFs digitalizados."""
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    reader = PdfReader(BytesIO(conteudo))
+    paginas = [(pagina.extract_text() or "") for pagina in reader.pages]
+    texto = "\n".join(paginas)
+    if texto.strip():
+        return texto, paginas
+
+    # O OCR é fallback: PDFs normais continuam usando apenas o caminho rápido
+    # acima e não dependem do Tesseract para funcionar.
+    try:
+        import fitz
+        import pytesseract
+        from PIL import Image
+
+        paginas_ocr = []
+        with fitz.open(stream=conteudo, filetype="pdf") as documento:
+            for pagina in documento:
+                pixmap = pagina.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                imagem = Image.frombytes("RGB", [pixmap.width, pixmap.height], pixmap.samples)
+                try:
+                    texto_pagina = pytesseract.image_to_string(imagem, lang="por+eng", config="--psm 6")
+                except Exception:
+                    # Permite instalações locais que tenham somente o idioma inglês.
+                    texto_pagina = pytesseract.image_to_string(imagem, lang="eng", config="--psm 6")
+                paginas_ocr.append(texto_pagina or "")
+        texto_ocr = "\n".join(paginas_ocr)
+        if texto_ocr.strip():
+            logger.info("Edital digitalizado processado por OCR (%s páginas)", len(paginas_ocr))
+            return texto_ocr, paginas_ocr
+    except Exception:
+        logger.exception("Não foi possível executar OCR no edital digitalizado")
+
+    return "", paginas
 
 
 @app.get("/estudos/raio-x", response_class=HTMLResponse)
@@ -2903,9 +3088,16 @@ async def view_raio_x_banca(request: Request, analise_id: int = None):
     usuario_id = int(user_id)
     with Session(engine) as session:
         concurso_ativo = get_active_study_contest(session, usuario_id)
-        historico = session.exec(select(EstudoRaioXBanca).where(EstudoRaioXBanca.usuario_id == usuario_id).order_by(desc(EstudoRaioXBanca.criado_em))).all()
+        historico = session.exec(
+            select(EstudoRaioXBanca)
+            .where(
+                EstudoRaioXBanca.usuario_id == usuario_id,
+                EstudoRaioXBanca.concurso_id == concurso_ativo.id,
+            )
+            .order_by(desc(EstudoRaioXBanca.criado_em))
+        ).all()
         analise = session.get(EstudoRaioXBanca, analise_id) if analise_id else (historico[0] if historico else None)
-        if analise and analise.usuario_id != usuario_id:
+        if analise and (analise.usuario_id != usuario_id or analise.concurso_id != concurso_ativo.id):
             analise = None
     dados = None
     if analise:
@@ -2955,6 +3147,17 @@ async def view_raio_x_banca(request: Request, analise_id: int = None):
                     unicas.append(materia)
             materias_salvas[grupo] = unicas
         materias_salvas["todas"] = materias_salvas.get("gerais", []) + materias_salvas.get("especificas", [])
+        # Persiste a correção por análise. Assim, trocar de concurso não
+        # reaplica a lista antiga nem mistura matérias de outro edital.
+        materias_json_corrigidas = json.dumps(materias_salvas, ensure_ascii=False)
+        if analise.materias_json != materias_json_corrigidas:
+            with Session(engine) as session_atualizacao:
+                registro_atualizacao = session_atualizacao.get(EstudoRaioXBanca, analise.id)
+                if registro_atualizacao and registro_atualizacao.usuario_id == usuario_id:
+                    registro_atualizacao.materias_json = materias_json_corrigidas
+                    session_atualizacao.add(registro_atualizacao)
+                    session_atualizacao.commit()
+                    analise.materias_json = materias_json_corrigidas
         dados = {
             "materias": materias_salvas,
             "analise": json.loads(analise.analise_json or "{}"),
@@ -2983,12 +3186,8 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
     conteudo = await edital.read()
     if len(conteudo) > 15 * 1024 * 1024:
         return RedirectResponse(url="/estudos/raio-x?erro=tamanho", status_code=303)
-    texto = ""
     try:
-        from io import BytesIO
-        from pypdf import PdfReader
-        reader = PdfReader(BytesIO(conteudo))
-        texto = "\n".join((pagina.extract_text() or "") for pagina in reader.pages)
+        texto, paginas = _extrair_texto_edital_pdf(conteudo)
     except Exception:
         logger.exception("Não foi possível extrair texto do edital %s", edital.filename)
         return RedirectResponse(url="/estudos/raio-x?erro=extracao", status_code=303)
@@ -3073,7 +3272,7 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
         "escopo": "Trecho específico do cargo" if cargo_encontrado else "Edital inteiro: o cargo não foi localizado no texto extraído",
         "referencia_provas": busca_provas,
         "texto_extraido": bool(texto.strip()),
-        "paginas": len(getattr(reader, "pages", [])) if texto else 0,
+        "paginas": len(paginas) if texto else 0,
     }
     analise["prioridades"] = _prioridades_raio_x(materias)
     for grupo in ("gerais", "especificas"):
@@ -3095,10 +3294,15 @@ async def criar_raio_x_banca(request: Request, banca: str = Form(...), cargo: st
             concurso_ativo.nome = concurso_detectado
         if cargo.strip() and not (concurso_ativo.cargo or "").strip():
             concurso_ativo.cargo = cargo.strip()[:180]
-        antigas = session.exec(select(EstudoRaioXBanca).where(EstudoRaioXBanca.usuario_id == int(user_id))).all()
+        antigas = session.exec(
+            select(EstudoRaioXBanca).where(
+                EstudoRaioXBanca.usuario_id == int(user_id),
+                EstudoRaioXBanca.concurso_id == concurso_ativo.id,
+            )
+        ).all()
         for antiga in antigas:
             session.delete(antiga)
-        item = EstudoRaioXBanca(usuario_id=int(user_id), banca=banca, cargo=cargo.strip() or None, edital_nome=edital.filename, edital_texto=texto[:1000000], materias_json=json.dumps(materias, ensure_ascii=False), analise_json=json.dumps(analise, ensure_ascii=False), fontes_json=json.dumps(perfil["fontes"] + [busca_provas], ensure_ascii=False))
+        item = EstudoRaioXBanca(usuario_id=int(user_id), concurso_id=concurso_ativo.id, banca=banca, cargo=cargo.strip() or None, edital_nome=edital.filename, edital_texto=texto[:1000000], materias_json=json.dumps(materias, ensure_ascii=False), analise_json=json.dumps(analise, ensure_ascii=False), fontes_json=json.dumps(perfil["fontes"] + [busca_provas], ensure_ascii=False))
         session.add(item)
         session.commit()
         session.refresh(item)
@@ -3119,7 +3323,7 @@ async def aplicar_raio_x_no_quadro(request: Request, analise_id: int = Form(...)
         with Session(engine) as session:
             concurso = get_active_study_contest(session, usuario_id)
             analise = session.get(EstudoRaioXBanca, analise_id)
-            if not analise or analise.usuario_id != usuario_id:
+            if not analise or analise.usuario_id != usuario_id or analise.concurso_id != concurso.id:
                 return RedirectResponse(url="/estudos/raio-x?mensagem=erro", status_code=303)
             materias = json.loads(analise.materias_json or "{}")
             _aplicar_materias_programaticas_no_raio_x(
@@ -3136,7 +3340,8 @@ async def aplicar_raio_x_no_quadro(request: Request, analise_id: int = Form(...)
             elif "tecnico autarquico" in cargo and "informatica" in cargo:
                 gerais = ["L\u00edngua Portuguesa", "Racioc\u00ednio L\u00f3gico e Matem\u00e1tico", "Inform\u00e1tica B\u00e1sica", "No\u00e7\u00f5es de Administra\u00e7\u00e3o P\u00fablica, Atendimento e \u00c9tica", "No\u00e7\u00f5es de Legisla\u00e7\u00e3o Institucional, Previdenci\u00e1ria e de Assist\u00eancia \u00e0 Sa\u00fade"]
                 especificas = ["Conhecimentos Espec\u00edficos de Inform\u00e1tica"]
-            if len(especificas) > 1:
+            # Mantemos todas as disciplinas específicas no ciclo.
+            if False and len(especificas) > 1:
                 especificas = ["Conhecimentos Específicos"]
             materias_finais = []
             for materia in especificas + gerais:
@@ -3169,7 +3374,13 @@ async def excluir_raio_x_banca(request: Request):
     if not user_id:
         return RedirectResponse(url="/estudos/login", status_code=303)
     with Session(engine) as session:
-        analises = session.exec(select(EstudoRaioXBanca).where(EstudoRaioXBanca.usuario_id == int(user_id))).all()
+        concurso = get_active_study_contest(session, int(user_id))
+        analises = session.exec(
+            select(EstudoRaioXBanca).where(
+                EstudoRaioXBanca.usuario_id == int(user_id),
+                EstudoRaioXBanca.concurso_id == concurso.id,
+            )
+        ).all()
         for analise in analises:
             session.delete(analise)
         session.commit()
@@ -3313,7 +3524,10 @@ async def view_edital_verticalizado(request: Request):
         ).all()
         analise = session.exec(
             select(EstudoRaioXBanca)
-            .where(EstudoRaioXBanca.usuario_id == usuario_id)
+            .where(
+                EstudoRaioXBanca.usuario_id == usuario_id,
+                EstudoRaioXBanca.concurso_id == concurso.id,
+            )
             .order_by(desc(EstudoRaioXBanca.criado_em))
         ).first()
         if not analise or (concurso.cargo and _normalizar_raio_x(analise.cargo or "") != _normalizar_raio_x(concurso.cargo)):
@@ -3353,7 +3567,7 @@ async def importar_raio_x_verticalizado(request: Request, analise_id: int = Form
     with Session(engine) as session:
         concurso = get_active_study_contest(session, usuario_id)
         analise = session.get(EstudoRaioXBanca, analise_id)
-        if not analise or analise.usuario_id != usuario_id:
+        if not analise or analise.usuario_id != usuario_id or analise.concurso_id != concurso.id:
             return RedirectResponse(url="/estudos/edital-verticalizado?erro=analise", status_code=303)
         cargo_efetivo = (analise.cargo or concurso.cargo or "").strip()
         if not cargo_efetivo or (
@@ -3450,11 +3664,7 @@ async def importar_edital_verticalizado(
         return RedirectResponse(url="/estudos/edital-verticalizado?erro=tamanho", status_code=303)
 
     try:
-        from io import BytesIO
-        from pypdf import PdfReader
-        reader = PdfReader(BytesIO(conteudo_binario))
-        paginas = [(pagina.extract_text() or "") for pagina in reader.pages]
-        texto = "\n".join(paginas)
+        texto, paginas = _extrair_texto_edital_pdf(conteudo_binario)
     except Exception:
         logger.exception("Não foi possível extrair o edital verticalizado %s", edital.filename)
         return RedirectResponse(url="/estudos/edital-verticalizado?erro=extracao", status_code=303)
@@ -4003,7 +4213,10 @@ async def view_estudos(request: Request, success: str = None, assunto: str = Non
                 )
                 analise_edital = session.exec(
                     select(EstudoRaioXBanca)
-                    .where(EstudoRaioXBanca.usuario_id == usuario_id)
+                    .where(
+                        EstudoRaioXBanca.usuario_id == usuario_id,
+                        EstudoRaioXBanca.concurso_id == concurso_ativo.id,
+                    )
                     .order_by(desc(EstudoRaioXBanca.criado_em))
                 ).first()
                 if (
@@ -4990,7 +5203,10 @@ async def save_estudos(
                     )
                     analise_edital = session.exec(
                         select(EstudoRaioXBanca)
-                        .where(EstudoRaioXBanca.usuario_id == int(user_id))
+                        .where(
+                            EstudoRaioXBanca.usuario_id == int(user_id),
+                            EstudoRaioXBanca.concurso_id == concurso_ativo.id,
+                        )
                         .order_by(desc(EstudoRaioXBanca.criado_em))
                     ).first()
                     if (
